@@ -160,6 +160,7 @@ Usage errors print `error:`, the command's `Usage:` block, and a `hint:` on stde
 | Variable | Purpose |
 |----------|---------|
 | `AGY_AUTH_HOME` | Override the registry directory |
+| `AGY_AUTH_UNIFIED=1` | Use the gemini / antigravity-unified keyring account for all commands. Set consistently for newer agy installations that use this account. |
 | `AGY_AUTH_STORAGE=file` | Disable keyring access and use only the file backend |
 | `AGY_AUTH_AGY_TOKEN_FILE` | Override the agy fallback token path |
 | `AGY_AUTH_AGY_PATH` | Override the `agy` executable path used for OAuth client discovery and `login --via-agy` |

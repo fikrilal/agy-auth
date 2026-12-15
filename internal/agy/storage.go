@@ -42,9 +42,14 @@ type Storage struct {
 
 func DefaultStorage() *Storage {
 	tokenFile := defaultTokenFilePath()
+	// Keep the same slot even when logout temporarily removes the live entry.
+	user := KeyringUser
+	if os.Getenv("AGY_AUTH_UNIFIED") == "1" {
+		user = "antigravity-unified"
+	}
 	return &Storage{
 		Service:         KeyringService,
-		User:            KeyringUser,
+		User:            user,
 		FilePath:        tokenFile,
 		DesktopFilePath: defaultDesktopTokenFilePath(),
 		SettingsPath:    defaultSettingsFilePath(tokenFile),

@@ -12,6 +12,20 @@ import (
 	"github.com/fikrilal/agy-auth/internal/backup"
 )
 
+func TestDefaultStorageKeyringAccount(t *testing.T) {
+	for _, tc := range []struct{ option, want string }{
+		{"", "antigravity"},
+		{"0", "antigravity"},
+		{"1", "antigravity-unified"},
+	} {
+		t.Setenv("AGY_AUTH_UNIFIED", tc.option)
+		s := DefaultStorage()
+		if s.Service != "gemini" || s.User != tc.want {
+			t.Fatalf("AGY_AUTH_UNIFIED=%q selected %s / %s", tc.option, s.Service, s.User)
+		}
+	}
+}
+
 func TestFileStorageRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "nested", "antigravity-oauth-token")

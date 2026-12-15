@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Set `AGY_AUTH_UNIFIED=1` to use the `antigravity-unified` keyring account. The default remains `antigravity`.
+
 ## [0.5.3] - 2026-11-23
 
 ### Added
