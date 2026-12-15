@@ -7,7 +7,7 @@ This document records the behavior `agy-auth` relies on so changes can be made w
 Antigravity CLI uses `github.com/zalando/go-keyring` with:
 
 - service: `gemini`
-- user/account: `antigravity`
+- user/account: `antigravity` by default, or `antigravity-unified` with `AGY_AUTH_UNIFIED=1`
 - schema: `org.freedesktop.Secret.Generic` (Linux)
 - label: `Password for 'antigravity' on 'gemini'` (Linux)
 
