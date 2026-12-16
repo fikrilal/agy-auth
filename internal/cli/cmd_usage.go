@@ -99,10 +99,23 @@ func (a *App) cmdUsageAll() int {
 	if len(reg.Accounts) == 0 {
 		return a.failCode("account_not_found", "Run `agy-auth add` or `agy-auth login` first.", "no stored accounts")
 	}
-	rows := a.pickerRows(reg.Accounts, reg.Active, accountNumbers(reg))
+	activeID := reg.Active
+	var liveToken *agy.TokenFile
+	if read, err := a.Storage.Read(); err == nil {
+		activeID = ""
+		if matched, _ := reg.Match(read.Raw); matched != nil {
+			activeID = matched.ID
+			liveToken, _ = agy.ParseTokenFile(read.Raw)
+		}
+	}
+	rows := a.pickerRows(reg.Accounts, activeID, accountNumbers(reg))
 	accounts := make([]usageAccount, len(rows))
 	for i := range rows {
 		accounts[i].row = rows[i]
+		if rows[i].Active && liveToken != nil {
+			accounts[i].token = liveToken
+			continue
+		}
 		if rows[i].token == nil {
 			accounts[i].err = usage.ErrMissingAuth
 			continue

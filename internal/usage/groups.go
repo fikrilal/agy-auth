@@ -40,6 +40,9 @@ type GroupsProvider interface {
 }
 
 func (c *Client) FetchGroups(ctx context.Context, token *agy.TokenFile) (Groups, error) {
+	if token != nil && token.Unified {
+		return c.fetchNativeGroups(ctx, token)
+	}
 	accessToken, err := c.accessToken(ctx, token)
 	if err != nil {
 		return Groups{}, err
