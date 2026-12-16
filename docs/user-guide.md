@@ -6,7 +6,7 @@ This page covers behavior beyond the [README](../README.md): storage, quota view
 
 `agy-auth` uses the same credential storage as Antigravity CLI:
 
-- The active credential is written to the OS keyring (`gemini` / `antigravity`) and the file mirror at `~/.gemini/antigravity-cli/antigravity-oauth-token`.
+- The active credential is written to the OS keyring (service `gemini`) and the file mirror at `~/.gemini/antigravity-cli/antigravity-oauth-token`. On macOS, `agy-auth` prefers `antigravity-unified` if present and otherwise uses `antigravity`. Run `agy-auth path` to see the selected account name. Set `AGY_AUTH_UNIFIED=1` to select the unified slot before it exists, or `AGY_AUTH_UNIFIED=0` if your `agy` still uses the legacy slot.
 - Stored accounts live under `~/.config/agy-auth/`; use `agy-auth path` to print the exact locations.
 
 ```
@@ -41,6 +41,8 @@ Account tables show `PLAN`, `5H`, `WEEKLY`, `GROUP`, `5H RESET`, and `WEEKLY RES
 ## Quota and live views
 
 `list` fetches the current plan and grouped quota summary from the Antigravity Code Assist backend. The quota source uses the project ID cached by `agy`, an `antigravity/cli` User-Agent, and the account's access token; expired access tokens are refreshed in memory through the same OAuth client used by `login`. Results are cached for 60 seconds (or the live interval while a live view is running). Quota failures are non-fatal: the table shows `-` (or cached values marked `*`) and JSON rows carry `usage_error`. Use `list --no-usage` to skip the lookup, or `list --all` to show all quota groups across all accounts.
+
+For a saved unified OAuth credential, quota lookups use `agy usage --json` instead of the legacy API. Set `AGY_AUTH_AGY_PATH` if the CLI is not on `PATH`. Each lookup runs in a private temporary home, checks the account identity, and removes the temporary files when finished; it does not switch your live account.
 
 `agy-auth usage` shows the same grouped quota data as `agy /usage`: `Gemini Models`, `Claude and GPT models`, and any tier-specific group such as Ultra. Each group row has its 5-hour and weekly remaining percentages and reset times. `usage --all` compares every stored account, with a blank line between account blocks; a query selects one account.
 

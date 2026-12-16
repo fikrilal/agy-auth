@@ -129,9 +129,9 @@ func optionWidth(options []OptionSpec) int {
 	return width
 }
 
-const helpFooter = `Antigravity CLI keeps one credential in the OS keyring (service "gemini",
-account "antigravity") with a file fallback at
-~/.gemini/antigravity-cli/antigravity-oauth-token. agy-auth stores additional
+const helpFooter = `Antigravity CLI keeps its active credential in the OS keyring (service "gemini")
+with a file fallback at ~/.gemini/antigravity-cli/antigravity-oauth-token.
+Use agy-auth path to see the selected keyring account. agy-auth stores additional
 accounts in its own registry and writes the selected account back to agy.
 Restart agy after switching.
 `

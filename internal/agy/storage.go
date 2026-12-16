@@ -17,7 +17,8 @@ const (
 	KeyringService = "gemini"
 	KeyringUser    = "antigravity"
 
-	keyringTimeout = 5 * time.Second
+	unifiedKeyringUser = "antigravity-unified"
+	keyringTimeout     = 5 * time.Second
 )
 
 var (
@@ -42,14 +43,39 @@ type Storage struct {
 
 func DefaultStorage() *Storage {
 	tokenFile := defaultTokenFilePath()
-	return &Storage{
+	storage := &Storage{
 		Service:         KeyringService,
-		User:            KeyringUser,
 		FilePath:        tokenFile,
 		DesktopFilePath: defaultDesktopTokenFilePath(),
 		SettingsPath:    defaultSettingsFilePath(tokenFile),
 		NoKeyring:       os.Getenv("AGY_AUTH_STORAGE") == "file",
 	}
+	storage.User = selectKeyringUser(runtime.GOOS, os.Getenv("AGY_AUTH_UNIFIED"), storage.KeyringAvailable(), func() error {
+		_, err := keyringGet(KeyringService, unifiedKeyringUser)
+		if errors.Is(err, keyring.ErrNotFound) {
+			return ErrNoCredentials
+		}
+		return err
+	})
+	return storage
+}
+
+// Select a single slot per invocation so reads, writes, and deletes agree.
+func selectKeyringUser(goos, override string, available bool, probeUnified func() error) string {
+	switch override {
+	case "1":
+		return unifiedKeyringUser
+	case "0":
+		return KeyringUser
+	}
+	if goos == "darwin" && available {
+		// An inaccessible slot may still be the one agy reads. Only a definite
+		// miss permits falling back to the legacy slot.
+		if err := probeUnified(); !errors.Is(err, ErrNoCredentials) {
+			return unifiedKeyringUser
+		}
+	}
+	return KeyringUser
 }
 
 func defaultTokenFilePath() string {
