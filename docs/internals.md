@@ -7,11 +7,13 @@ This document records the behavior `agy-auth` relies on so changes can be made w
 Antigravity CLI uses `github.com/zalando/go-keyring` with:
 
 - service: `gemini`
-- user/account: `antigravity`
+- user/account: `antigravity` (legacy) or `antigravity-unified`
 - schema: `org.freedesktop.Secret.Generic` (Linux)
-- label: `Password for 'antigravity' on 'gemini'` (Linux)
+- label: `Password for 'antigravity' on 'gemini'` (Linux default)
 
 On Linux this is an item in the `login` collection of the Secret Service. On macOS it is a Keychain generic password; on Windows it is a Credential Manager entry.
+
+`agy-auth` selects one slot at startup for reads, writes, and deletes. On macOS it probes `antigravity-unified` and falls back to `antigravity` only if the Keychain confirms the unified item does not exist. It does not fall back on an access error. Linux and Windows keep the legacy default. `AGY_AUTH_UNIFIED=1` or `0` explicitly selects the unified or legacy slot, respectively, without probing. File-only storage does not probe the keyring.
 
 When the keyring is unavailable, agy falls back to a plain file:
 

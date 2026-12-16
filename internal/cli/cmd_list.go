@@ -100,26 +100,30 @@ func (a *App) cmdList(args []string) int {
 		if row.Active {
 			row.Source = string(currentSource)
 		}
-		if raw, err := a.Store.LoadToken(account.ID); err == nil {
-			if tf, err := agy.ParseTokenFile(raw); err == nil {
-				row.token = tf
-				if expiry, ok := tf.ExpiryTime(); ok {
-					value := expiry
-					row.ExpiresAt = &value
-					row.Expired = !expiry.After(now)
-				}
-				if row.Email == "" {
-					row.Email = tf.Email()
-				}
-				if row.AuthMethod == "" {
-					row.AuthMethod = tf.AuthMethod
-				}
-				if row.ProjectID == "" {
-					row.ProjectID = strings.TrimSpace(tf.ProjectID)
-				}
-				if row.Region == "" {
-					row.Region = strings.TrimSpace(tf.Region)
-				}
+		var tf *agy.TokenFile
+		if row.Active {
+			tf = current
+		} else if raw, err := a.Store.LoadToken(account.ID); err == nil {
+			tf, _ = agy.ParseTokenFile(raw)
+		}
+		if tf != nil {
+			row.token = tf
+			if expiry, ok := tf.ExpiryTime(); ok {
+				value := expiry
+				row.ExpiresAt = &value
+				row.Expired = !expiry.After(now)
+			}
+			if row.Email == "" {
+				row.Email = tf.Email()
+			}
+			if row.AuthMethod == "" {
+				row.AuthMethod = tf.AuthMethod
+			}
+			if row.ProjectID == "" {
+				row.ProjectID = strings.TrimSpace(tf.ProjectID)
+			}
+			if row.Region == "" {
+				row.Region = strings.TrimSpace(tf.Region)
 			}
 		}
 		storedRows = append(storedRows, row)

@@ -34,6 +34,9 @@ type TokenFile struct {
 	UserTier         string `json:"user_tier,omitempty"`
 	TierDisplayName  string `json:"tier_display_name,omitempty"`
 	WriterID         string `json:"writer_id,omitempty"`
+	Unified          bool   `json:"unified,omitempty"`
+
+	raw json.RawMessage
 }
 
 type Token struct {
@@ -68,7 +71,19 @@ func ParseTokenFile(raw []byte) (*TokenFile, error) {
 	if tf.Token.AccessToken == "" && tf.Token.RefreshToken == "" {
 		return nil, errors.New("credential document has neither access_token nor refresh_token")
 	}
+	if tf.Unified {
+		tf.raw = append(json.RawMessage(nil), raw...)
+	}
 	return &tf, nil
+}
+
+// NativeCredential returns the original unified credential JSON when available.
+// It may contain fields understood by newer versions of agy but not by agy-auth.
+func (t *TokenFile) NativeCredential() ([]byte, error) {
+	if len(t.raw) > 0 {
+		return t.raw, nil
+	}
+	return json.Marshal(t)
 }
 
 func ValidateProjectID(projectID string) (string, error) {

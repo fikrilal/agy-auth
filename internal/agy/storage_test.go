@@ -12,6 +12,37 @@ import (
 	"github.com/fikrilal/agy-auth/internal/backup"
 )
 
+func TestSelectKeyringUser(t *testing.T) {
+	for _, tc := range []struct {
+		name, platform, override string
+		available                bool
+		probeErr                 error
+		want                     string
+		wantProbe                bool
+	}{
+		{"unified present", "darwin", "", true, nil, "antigravity-unified", true},
+		{"unified missing", "darwin", "", true, ErrNoCredentials, "antigravity", true},
+		{"unified inaccessible", "darwin", "", true, errors.New("keyring is locked"), "antigravity-unified", true},
+		{"force legacy", "darwin", "0", true, nil, "antigravity", false},
+		{"force unified even before first sign-in", "darwin", "1", true, ErrNoCredentials, "antigravity-unified", false},
+		{"file only", "darwin", "", false, nil, "antigravity", false},
+		{"Linux default", "linux", "", true, nil, "antigravity", false},
+		{"Windows default", "windows", "", true, nil, "antigravity", false},
+		{"explicit override outside macOS", "linux", "1", true, nil, "antigravity-unified", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probed := false
+			got := selectKeyringUser(tc.platform, tc.override, tc.available, func() error {
+				probed = true
+				return tc.probeErr
+			})
+			if got != tc.want || probed != tc.wantProbe {
+				t.Fatalf("slot = %q, probed = %t; want %q, %t", got, probed, tc.want, tc.wantProbe)
+			}
+		})
+	}
+}
+
 func TestFileStorageRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "nested", "antigravity-oauth-token")
