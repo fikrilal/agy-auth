@@ -8,6 +8,7 @@ import (
 
 	"github.com/fikrilal/agy-auth/internal/agy"
 	"github.com/fikrilal/agy-auth/internal/registry"
+	"github.com/fikrilal/agy-auth/internal/usage"
 )
 
 func (a *App) cmdRotate(args []string) int {
@@ -85,7 +86,7 @@ func (a *App) cmdRotate(args []string) int {
 		activeAccount = reg.FindByID(activeID)
 	}
 
-	if !*force && activeRow != nil && activeRow.ID != "" && quotaDataFresh(activeRow) && !quotaExhausted(activeRow) {
+	if !*force && activeRow != nil && activeRow.ID != "" && quotaDataFresh(activeRow) && !activeRow.needsSwitch() {
 		if a.JSON {
 			if err := a.emitJSON(map[string]any{
 				"rotated": false,
@@ -103,6 +104,9 @@ func (a *App) cmdRotate(args []string) int {
 
 	candidateRow := selectRotateCandidate(rows, activeID)
 	if candidateRow == nil {
+		if activeRow.locationBlocked() {
+			return a.failCode(usage.LocationCode, "Check account region.", "unsupported location and no eligible backup account")
+		}
 		return a.failCode("no_candidate_available", "Wait for quota to reset, or add an account with remaining quota.", "no stored accounts have remaining quota")
 	}
 
@@ -123,6 +127,8 @@ func (a *App) cmdRotate(args []string) int {
 	reason := "active account exhausted"
 	if *force {
 		reason = "forced"
+	} else if activeRow.locationBlocked() {
+		reason = "unsupported location"
 	} else if activeRow == nil || activeRow.ID == "" {
 		reason = "no active account"
 	}

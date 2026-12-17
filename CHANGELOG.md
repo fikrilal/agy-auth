@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Show longer plan names and explicit location denials. Automatic rotation and live switching skip accounts blocked by location.
+
 ### Fixed
 
 - Display `Mixed (5H/Weekly)` in the `GROUP` column of `list`, `switch`, and live account tables when the displayed `5H` and `WEEKLY` limits are both below 100% and come from different quota groups, instead of attributing both windows to a single group name.

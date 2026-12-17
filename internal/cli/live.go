@@ -376,23 +376,34 @@ func (s *liveState) activeRow() *accountRow {
 	return nil
 }
 
+func (r *accountRow) locationBlocked() bool { return r != nil && r.UsageError == usage.LocationCode }
+func (r *accountRow) needsSwitch() bool {
+	return r != nil && r.ID != "" && (r.locationBlocked() || (quotaDataFresh(r) && quotaExhausted(r)))
+}
 func (a *App) maybeAutoSwitch(state *liveState, mode liveMode) string {
 	if mode != liveModeSwitch || state.autoSwitched {
 		return ""
 	}
 	active := state.activeRow()
-	if active == nil || active.ID == "" || !quotaDataFresh(active) || !quotaExhausted(active) {
+	if !active.needsSwitch() {
 		return ""
+	}
+	reason := "quota exhausted"
+	if active.locationBlocked() {
+		reason = "unsupported location"
 	}
 	state.autoSwitched = true
 	candidate := autoSwitchCandidate(state.rows)
 	if candidate == nil {
+		if active.locationBlocked() {
+			return "Unsupported location; no available account."
+		}
 		return "Active account is out of quota; no available account."
 	}
 	action := a.liveSwitchWithOpts(candidate.ID, candidate.displayName(), state.switchOpts)
 	if strings.HasPrefix(action, "Switched to") {
 		state.setActive(candidate.ID)
-		return fmt.Sprintf("Auto-switched to %s (quota exhausted).", candidate.displayName())
+		return fmt.Sprintf("Auto-switched to %s (%s).", candidate.displayName(), reason)
 	}
 	return action
 }
@@ -405,7 +416,7 @@ func autoSwitchCandidate(rows []accountRow) *accountRow {
 			break
 		}
 	}
-	if active == nil || active.ID == "" || !quotaDataFresh(active) || !quotaExhausted(active) {
+	if !active.needsSwitch() {
 		return nil
 	}
 
@@ -459,7 +470,7 @@ func quotaExhausted(row *accountRow) bool {
 }
 
 func quotaAvailable(row *accountRow) bool {
-	if row == nil {
+	if row == nil || row.locationBlocked() {
 		return false
 	}
 	if groupDataUsable(row) {

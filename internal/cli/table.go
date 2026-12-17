@@ -33,12 +33,12 @@ func accountTableLayout(rows []accountRow) ([]tableColumn, bool) {
 		{Header: "ACCOUNT", Min: 12, Max: 48, Priority: 1, Required: true, Flex: true},
 	}
 	for _, row := range rows {
-		if row.Plan == "" && row.Usage == nil {
+		if row.Plan == "" && row.Usage == nil && !row.locationBlocked() {
 			continue
 		}
 		columns := append([]tableColumn{}, base...)
 		columns = append(columns,
-			tableColumn{Header: "PLAN", Min: 4, Max: 8, Priority: 2},
+			tableColumn{Header: "PLAN", Min: 4, Max: 32, Priority: 2},
 			tableColumn{Header: "5H", Min: 4, Max: 5, Priority: 3, Right: true},
 			tableColumn{Header: "WEEKLY", Min: 6, Max: 10, Priority: 4, Right: true},
 			tableColumn{Header: "GROUP", Min: 12, Max: 24, Priority: 5},

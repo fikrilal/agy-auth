@@ -126,6 +126,12 @@ func (a *App) enrichRowsContext(parent context.Context, rows []accountRow, fetch
 				if result.err != nil {
 					code := usage.ShortError(result.err)
 					rows[job.index].UsageError = code
+					if code == usage.LocationCode {
+						rows[job.index].Plan = ""
+						rows[job.index].Usage = nil
+						rows[job.index].groups = nil
+						rows[job.index].detail = nil
+					}
 					mu.Lock()
 					failures[code]++
 					mu.Unlock()

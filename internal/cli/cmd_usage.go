@@ -387,6 +387,9 @@ func (a *App) quotaFailure(err error, label string) int {
 	case errors.Is(err, usage.ErrMissingAuth), errors.Is(err, usage.ErrRefresh), errors.Is(err, usage.ErrAuth):
 		code = "credential_error"
 		hint = "Sign in again with `agy-auth login`."
+	case errors.Is(err, usage.ErrLocation):
+		code = usage.LocationCode
+		hint = "Check the Google account region and Antigravity availability."
 	case errors.Is(err, usage.ErrForbidden), errors.Is(err, usage.ErrUnsupported):
 		hint = "This account may not expose quota data."
 	case errors.Is(err, usage.ErrUnavailable):
