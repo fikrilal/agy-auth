@@ -193,6 +193,9 @@ func (a *App) accountTableRow(row accountRow, now time.Time, checked *bool, inde
 }
 
 func (a *App) planCell(row accountRow) string {
+	if row.locationBlocked() {
+		return "LOCATION"
+	}
 	if row.Plan == "" {
 		return "-"
 	}
