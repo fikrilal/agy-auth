@@ -161,6 +161,8 @@ Project lookup order:
 4. `~/.gemini/antigravity-cli/cache/default_project_id.txt`
 5. `default-cli-project`
 
+When `loadCodeAssist` returns a non-empty `cloudaicompanionProject` (such as `aicode-consumers` for Free-tier consumer accounts), `internal/usage` uses that resolved project ID for subsequent `retrieveUserQuotaSummary` and `retrieveUserQuota` requests.
+
 Plan labels use `paidTier` first, then `currentTier`: `free-tier` → Free, `standard-tier` → Standard, `g1-pro-tier` → Pro, `g1-ultra-tier` → Ultra; unknown IDs fall back to the tier name.
 
 If the access token is expired, `internal/usage` refreshes it through `internal/oauth` using the refresh token and the runtime-discovered Antigravity client. The refreshed token is used in memory only; snapshots are not rewritten. The provider caches successful snapshots for 60 seconds by default, or the configured live interval while a live view is running. On a later failure, the cached value is returned with `stale: true` and a short `usage_error` code.

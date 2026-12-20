@@ -319,6 +319,9 @@ func (c *Client) loadCodeAssist(ctx context.Context, accessToken string, token *
 	if status < http.StatusOK || status > 299 {
 		return project, codeAssistResponse{}, statusError(status)
 	}
+	if resolved := strings.TrimSpace(assist.CloudAICompanionProject); resolved != "" {
+		project = resolved
+	}
 	return project, assist, nil
 }
 

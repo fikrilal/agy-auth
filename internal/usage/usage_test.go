@@ -109,8 +109,8 @@ func TestFetchPlanAndSummary(t *testing.T) {
 		if got := request.body["cloudaicompanionProject"]; got != nil && got != "project-1" {
 			t.Errorf("project = %v", got)
 		}
-		if got := request.body["project"]; got != nil && got != "project-1" {
-			t.Errorf("summary project = %v", got)
+		if got := request.body["project"]; got != nil && got != "aicode-consumers" {
+			t.Errorf("summary project = %v, want aicode-consumers", got)
 		}
 	}
 }
@@ -463,14 +463,14 @@ func TestDefaultProjectAndUserAgent(t *testing.T) {
 }
 
 func TestFetchGCPTokenUsesTokenProjectAndPayGoPlan(t *testing.T) {
-	var seenProject any
+	var seenLoadProject, seenSummaryProject any
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(request.Body).Decode(&body)
 		writer.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.HasSuffix(request.URL.Path, ":loadCodeAssist"):
-			seenProject = body["cloudaicompanionProject"]
+			seenLoadProject = body["cloudaicompanionProject"]
 			_ = json.NewEncoder(writer).Encode(map[string]any{
 				"cloudaicompanionProject": "sample-gcp-project",
 				"currentTier": map[string]any{
@@ -479,6 +479,7 @@ func TestFetchGCPTokenUsesTokenProjectAndPayGoPlan(t *testing.T) {
 				},
 			})
 		case strings.HasSuffix(request.URL.Path, ":retrieveUserQuotaSummary"):
+			seenSummaryProject = body["project"]
 			_ = json.NewEncoder(writer).Encode(map[string]any{})
 		default:
 			http.NotFound(writer, request)
@@ -502,11 +503,130 @@ func TestFetchGCPTokenUsesTokenProjectAndPayGoPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if seenProject != "sample-gcp-project" {
-		t.Errorf("seen project = %v, want sample-gcp-project", seenProject)
+	if seenLoadProject != "sample-gcp-project" {
+		t.Errorf("loadCodeAssist project = %v, want sample-gcp-project", seenLoadProject)
+	}
+	if seenSummaryProject != "sample-gcp-project" {
+		t.Errorf("summary project = %v, want sample-gcp-project", seenSummaryProject)
 	}
 	if snapshot.Plan != "PayGo" {
 		t.Errorf("plan = %q, want PayGo", snapshot.Plan)
+	}
+}
+
+func TestFreeTierUsesResolvedCompanionProjectAcrossEndpoints(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(request.URL.Path, ":loadCodeAssist"):
+			if body["cloudaicompanionProject"] != FallbackProjectID {
+				t.Errorf("loadCodeAssist project = %v, want %q", body["cloudaicompanionProject"], FallbackProjectID)
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"currentTier":             map[string]any{"id": "free-tier", "name": "Free"},
+				"cloudaicompanionProject": "  aicode-consumers  ",
+			})
+		case strings.HasSuffix(request.URL.Path, ":retrieveUserQuotaSummary"):
+			if body["project"] != "aicode-consumers" {
+				writer.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(writer).Encode(map[string]any{"error": map[string]any{"status": "PERMISSION_DENIED"}})
+				return
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"groups": []any{
+					map[string]any{
+						"displayName": "Gemini Models",
+						"buckets": []any{
+							map[string]any{"bucketId": "gemini-5h", "window": "5h", "remainingFraction": 0.9, "resetTime": "2026-10-22T18:00:00Z"},
+						},
+					},
+				},
+			})
+		case strings.HasSuffix(request.URL.Path, ":retrieveUserQuota"):
+			if body["project"] != "aicode-consumers" {
+				writer.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(writer).Encode(map[string]any{"error": map[string]any{"status": "PERMISSION_DENIED"}})
+				return
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"buckets": []any{
+					map[string]any{"modelId": "gemini-2.5-pro", "remainingFraction": 0.9},
+				},
+			})
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+
+	client := &Client{
+		Endpoint:   server.URL + "/v1internal",
+		ProjectID:  FallbackProjectID,
+		UserAgent:  "antigravity/test",
+		HTTPClient: server.Client(),
+		Now:        func() time.Time { return usageTestNow },
+	}
+	token := usageTestToken(usageTestNow.Add(time.Hour))
+
+	snapshot, err := client.Fetch(context.Background(), "acct_free", token)
+	if err != nil {
+		t.Fatalf("Fetch error = %v", err)
+	}
+	if snapshot.Plan != "Free" || snapshot.FiveHour == nil || snapshot.FiveHour.RemainingPercent != 90 {
+		t.Fatalf("Fetch snapshot = %+v", snapshot)
+	}
+
+	full, err := client.FetchFull(context.Background(), "acct_free", token)
+	if err != nil || full.Err != nil {
+		t.Fatalf("FetchFull err=%v partial=%v", err, full.Err)
+	}
+	if full.Snapshot.Plan != "Free" || full.Detail.Lowest() == nil || full.Detail.Lowest().RemainingPercent != 90 || len(full.Groups.Groups) != 1 {
+		t.Fatalf("FetchFull = %+v", full)
+	}
+
+	groups, err := client.FetchGroups(context.Background(), token)
+	if err != nil {
+		t.Fatalf("FetchGroups error = %v", err)
+	}
+	if len(groups.Groups) != 1 || len(groups.Groups[0].Buckets) != 1 || groups.Groups[0].Buckets[0].RemainingPercent != 90 {
+		t.Fatalf("FetchGroups = %+v", groups)
+	}
+}
+
+func TestLoadCodeAssistFallsBackWhenResolvedProjectEmpty(t *testing.T) {
+	var seenSummaryProject any
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(request.Body).Decode(&body)
+		writer.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(request.URL.Path, ":loadCodeAssist") {
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"currentTier":             map[string]any{"id": "free-tier"},
+				"cloudaicompanionProject": "   ",
+			})
+			return
+		}
+		seenSummaryProject = body["project"]
+		_ = json.NewEncoder(writer).Encode(map[string]any{})
+	}))
+	defer server.Close()
+
+	client := &Client{
+		Endpoint:   server.URL + "/v1internal",
+		ProjectID:  "configured-project",
+		UserAgent:  "antigravity/test",
+		HTTPClient: server.Client(),
+		Now:        func() time.Time { return usageTestNow },
+	}
+	if _, err := client.Fetch(context.Background(), "acct_1", usageTestToken(usageTestNow.Add(time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if seenSummaryProject != "configured-project" {
+		t.Fatalf("summary project = %v, want configured-project", seenSummaryProject)
 	}
 }
 
