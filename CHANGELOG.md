@@ -4,10 +4,13 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-20
+
 ### Fixed
 
 - On macOS, lazily detect and use the unified Antigravity Keychain account (`antigravity-unified`) when it exists (with `AGY_AUTH_UNIFIED=1|0` to override without probing) so `switch` updates the credential read by recent versions of `agy`.
-- Read quota groups for unified OAuth credentials using `agy usage --json` in an isolated home instead of showing blank 5-hour and weekly limits.
+- Read quota groups for unified OAuth credentials using `agy usage --json` in an isolated temporary home instead of showing blank 5-hour and weekly limits.
+- Fixed quota lookups returning `forbidden` (HTTP 403) on Free-tier consumer accounts by using the resolved `cloudaicompanionProject` returned by `loadCodeAssist` (such as `aicode-consumers`) for `retrieveUserQuotaSummary` and `retrieveUserQuota` requests.
 
 ## [0.5.3] - 2026-11-23
 
