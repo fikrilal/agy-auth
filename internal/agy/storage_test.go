@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,6 +31,8 @@ func TestSelectKeyringUser(t *testing.T) {
 		{"Linux default", "linux", "", true, nil, "antigravity", false},
 		{"Windows default", "windows", "", true, nil, "antigravity", false},
 		{"explicit override outside macOS", "linux", "1", true, nil, "antigravity-unified", false},
+		{"whitespace override unified", "darwin", " 1 ", true, ErrNoCredentials, "antigravity-unified", false},
+		{"whitespace override legacy", "darwin", " 0 ", true, nil, "antigravity", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			probed := false
@@ -40,6 +44,116 @@ func TestSelectKeyringUser(t *testing.T) {
 				t.Fatalf("slot = %q, probed = %t; want %q, %t", got, probed, tc.want, tc.wantProbe)
 			}
 		})
+	}
+	if got := selectKeyringUser("darwin", "", true, nil); got != KeyringUser {
+		t.Fatalf("nil probe slot = %q, want %q", got, KeyringUser)
+	}
+}
+
+func TestStorageKeyringAccountConcurrencyAndNil(t *testing.T) {
+	var nilStorage *Storage
+	if got := nilStorage.KeyringAccount(); got != KeyringUser {
+		t.Fatalf("nil KeyringAccount = %q, want %q", got, KeyringUser)
+	}
+	if nilStorage.KeyringAvailable() {
+		t.Fatal("nil KeyringAvailable should be false")
+	}
+
+	var probes atomic.Int32
+	storage := &Storage{
+		Service: KeyringService,
+		resolveUser: func() string {
+			probes.Add(1)
+			return unifiedKeyringUser
+		},
+	}
+	const workers = 8
+	var wg sync.WaitGroup
+	results := make([]string, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			results[idx] = storage.KeyringAccount()
+		}(i)
+	}
+	wg.Wait()
+	if probes.Load() != 1 {
+		t.Fatalf("concurrent probes = %d, want 1", probes.Load())
+	}
+	for i, got := range results {
+		if got != unifiedKeyringUser {
+			t.Fatalf("worker %d slot = %q, want %q", i, got, unifiedKeyringUser)
+		}
+	}
+	// Mutating User after selection must not change the locked slot.
+	storage.User = "different-slot"
+	if got := storage.KeyringAccount(); got != unifiedKeyringUser {
+		t.Fatalf("slot drifted after User mutation: %q", got)
+	}
+}
+
+func TestStorageProbedKeyringOneShotAndClear(t *testing.T) {
+	storage := &Storage{
+		hasProbed: true,
+		probedVal: `{"token":{"refresh_token":"r"}}`,
+	}
+	if _, _, ok := storage.consumeProbedKeyring(KeyringUser); ok {
+		t.Fatal("legacy slot must not consume unified probe")
+	}
+	val, err, ok := storage.consumeProbedKeyring(unifiedKeyringUser)
+	if !ok || err != nil || val != `{"token":{"refresh_token":"r"}}` {
+		t.Fatalf("first consume = (%q, %v, %t)", val, err, ok)
+	}
+	if _, _, ok := storage.consumeProbedKeyring(unifiedKeyringUser); ok {
+		t.Fatal("second consume must miss after one-shot consumption")
+	}
+
+	storage.hasProbed = true
+	storage.probedErr = errors.New("locked")
+	storage.clearProbedKeyring()
+	if _, _, ok := storage.consumeProbedKeyring(unifiedKeyringUser); ok {
+		t.Fatal("clearProbedKeyring must discard cached probe")
+	}
+}
+
+func TestStorageKeyringAccountLazyAndOnce(t *testing.T) {
+	probes := 0
+	storage := &Storage{
+		Service: KeyringService,
+		resolveUser: func() string {
+			probes++
+			return unifiedKeyringUser
+		},
+	}
+	if probes != 0 {
+		t.Fatalf("probed eagerly before first keyring access: %d", probes)
+	}
+	if got := storage.KeyringAccount(); got != unifiedKeyringUser {
+		t.Fatalf("first KeyringAccount = %q, want %q", got, unifiedKeyringUser)
+	}
+	if got := storage.KeyringAccount(); got != unifiedKeyringUser {
+		t.Fatalf("second KeyringAccount = %q, want %q", got, unifiedKeyringUser)
+	}
+	if probes != 1 {
+		t.Fatalf("probes = %d, want 1", probes)
+	}
+
+	explicit := &Storage{
+		Service: KeyringService,
+		User:    "custom-user",
+		resolveUser: func() string {
+			t.Fatal("explicit User should not invoke lazy resolver")
+			return unifiedKeyringUser
+		},
+	}
+	if got := explicit.KeyringAccount(); got != "custom-user" {
+		t.Fatalf("explicit KeyringAccount = %q, want custom-user", got)
+	}
+
+	empty := &Storage{}
+	if got := empty.KeyringAccount(); got != KeyringUser {
+		t.Fatalf("empty KeyringAccount = %q, want %q", got, KeyringUser)
 	}
 }
 

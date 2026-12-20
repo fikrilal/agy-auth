@@ -75,7 +75,7 @@ func (a *App) cmdStatus(args []string) int {
 			"accounts_dir":      a.Store.AccountsDir,
 			"token_file":        a.Storage.FilePath,
 			"keyring_service":   a.Storage.Service,
-			"keyring_user":      a.Storage.User,
+			"keyring_user":      a.Storage.KeyringAccount(),
 			"keyring_available": a.Storage.KeyringAvailable(),
 			"mirror":            mirror,
 			"running_agy":       running,
@@ -137,7 +137,7 @@ func (a *App) cmdStatus(args []string) int {
 	if !a.Storage.KeyringAvailable() {
 		keyringState = a.yellow("unavailable")
 	}
-	fmt.Fprintf(a.Out, "Keyring:    %s / %s (%s)\n", a.Storage.Service, a.Storage.User, keyringState)
+	fmt.Fprintf(a.Out, "Keyring:    %s / %s (%s)\n", a.Storage.Service, a.Storage.KeyringAccount(), keyringState)
 	fmt.Fprintln(a.Out)
 
 	if current == nil {

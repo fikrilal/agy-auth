@@ -207,7 +207,10 @@ func (c *Client) Fetch(ctx context.Context, _ string, token *agy.TokenFile) (Sna
 func (c *Client) FetchFull(ctx context.Context, _ string, token *agy.TokenFile) (Full, error) {
 	if token != nil && token.Unified {
 		groups, err := c.fetchNativeGroups(ctx, token)
-		return Full{Snapshot: nativeSnapshot(groups, token), Groups: groups, Err: err}, nil
+		if err != nil {
+			return Full{Snapshot: nativeSnapshot(Groups{}, token)}, err
+		}
+		return Full{Snapshot: nativeSnapshot(groups, token), Groups: groups}, nil
 	}
 	accessToken, err := c.accessToken(ctx, token)
 	if err != nil {

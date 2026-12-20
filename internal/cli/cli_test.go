@@ -4055,3 +4055,161 @@ func TestUsageDiscoveryFailureHintMentionsAgyPath(t *testing.T) {
 		t.Errorf("error hint = %q, want mention of AGY_AUTH_AGY_PATH", envl.Error.Hint)
 	}
 }
+
+func TestUsageUnavailableFailureHintMentionsAgyPath(t *testing.T) {
+	env := newTestEnv(t, true)
+	app, _, errOut := env.app("")
+	if code := app.Run([]string{"add", "--alias", "personal"}); code != 0 {
+		t.Fatalf("add exit = %d, stderr = %s", code, errOut)
+	}
+
+	app, out, _ := env.app("")
+	app.UsageGroups = &testGroupsProvider{err: usage.ErrUnavailable}
+	if code := app.Run([]string{"usage", "--json"}); code != 1 {
+		t.Fatalf("usage --json exit = %d, want 1", code)
+	}
+	envl := decodeTestEnvelope(t, out)
+	if envl.Error == nil || !strings.Contains(envl.Error.Hint, "AGY_AUTH_AGY_PATH") {
+		t.Fatalf("expected AGY_AUTH_AGY_PATH hint on ErrUnavailable, got %+v", envl.Error)
+	}
+}
+
+type testFullProvider struct {
+	full usage.Full
+	err  error
+}
+
+func (p *testFullProvider) FetchFull(context.Context, string, *agy.TokenFile) (usage.Full, error) {
+	return p.full, p.err
+}
+
+func TestEnrichUsageFullPreservesStaleFallbackOnError(t *testing.T) {
+	env := newTestEnv(t, true)
+	app, _, _ := env.app("")
+	tf, err := agy.ParseTokenFile(env.raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleSnap := usageSnapshot()
+	staleSnap.Stale = true
+	staleGroups := usage.Groups{
+		Stale: true,
+		Groups: []usage.Group{{
+			Name:    "Gemini Models",
+			Buckets: []usage.GroupBucket{{ID: "g-5h", Window: "5h", RemainingPercent: 75}},
+		}},
+	}
+	app.UsageFull = &testFullProvider{
+		full: usage.Full{Snapshot: staleSnap, Groups: staleGroups},
+		err:  usage.ErrUnavailable,
+	}
+	rows := []accountRow{{ID: "acct_1", Email: "user@example.com", token: tf}}
+	failures := app.enrichUsageFull(rows)
+	if failures["unavailable"] != 1 {
+		t.Fatalf("failures = %+v, want unavailable=1", failures)
+	}
+	if rows[0].UsageError != "unavailable" {
+		t.Fatalf("UsageError = %q, want unavailable", rows[0].UsageError)
+	}
+	if rows[0].Plan != "Pro" || rows[0].Usage == nil || !rows[0].Usage.Stale || rows[0].Usage.FiveHour == nil || rows[0].Usage.FiveHour.RemainingPercent != 75 {
+		t.Fatalf("expected stale snapshot preserved, got plan=%q usage=%+v", rows[0].Plan, rows[0].Usage)
+	}
+	if rows[0].groups == nil || !rows[0].groups.Stale || len(rows[0].groups.Groups) != 1 {
+		t.Fatalf("expected stale groups preserved, got %+v", rows[0].groups)
+	}
+}
+
+func TestEnrichRowsContextStopsOnCancel(t *testing.T) {
+	env := newTestEnv(t, true)
+	app, _, _ := env.app("")
+	tf, err := agy.ParseTokenFile(env.raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var mu sync.Mutex
+	called := 0
+	rows := []accountRow{
+		{ID: "acct_1", token: tf},
+		{ID: "acct_2", token: tf},
+		{ID: "acct_3", token: tf},
+	}
+	app.enrichRowsContext(ctx, rows, func(context.Context, string, *agy.TokenFile) usageRowResult {
+		mu.Lock()
+		called++
+		mu.Unlock()
+		return usageRowResult{}
+	})
+	if called != 0 {
+		t.Fatalf("expected 0 fetch calls on canceled context, got %d", called)
+	}
+}
+
+func TestUsageAllLoggedOutDoesNotMarkRegistryActive(t *testing.T) {
+	env := newTestEnv(t, true)
+	app, _, errOut := env.app("")
+	if code := app.Run([]string{"add", "--alias", "personal"}); code != 0 {
+		t.Fatalf("add exit = %d, stderr = %s", code, errOut)
+	}
+	if err := os.Remove(env.tokenPath); err != nil {
+		t.Fatal(err)
+	}
+
+	app, out, errOut := env.app("")
+	app.UsageGroups = &testGroupsProvider{
+		groups: usage.Groups{
+			UpdatedAt: testNow,
+			Groups: []usage.Group{{
+				Name:    "Gemini Models",
+				Buckets: []usage.GroupBucket{{ID: "g-5h", Window: "5h", RemainingFraction: 0.8, RemainingPercent: 80}},
+			}},
+		},
+	}
+	if code := app.Run([]string{"usage", "--all", "--json"}); code != 0 {
+		t.Fatalf("usage --all --json exit = %d, stderr = %s", code, errOut)
+	}
+	envl := decodeTestEnvelope(t, out)
+	var data struct {
+		Accounts []struct {
+			Active bool `json:"active"`
+		} `json:"accounts"`
+	}
+	if err := json.Unmarshal(envl.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	if len(data.Accounts) != 1 || data.Accounts[0].Active {
+		t.Fatalf("expected logged-out account not marked active, got %+v", data.Accounts)
+	}
+}
+
+func TestPathAndStatusUseKeyringAccount(t *testing.T) {
+	env := newTestEnv(t, true)
+	app, out, errOut := env.app("")
+	app.Storage.User = ""
+	if code := app.Run([]string{"path", "--json"}); code != 0 {
+		t.Fatalf("path --json exit = %d, stderr = %s", code, errOut)
+	}
+	pathEnv := decodeTestEnvelope(t, out)
+	var pathData map[string]any
+	if err := json.Unmarshal(pathEnv.Data, &pathData); err != nil {
+		t.Fatal(err)
+	}
+	if pathData["keyring_user"] != agy.KeyringUser {
+		t.Fatalf("path keyring_user = %v, want %q", pathData["keyring_user"], agy.KeyringUser)
+	}
+
+	app, out, errOut = env.app("")
+	app.Storage.User = ""
+	if code := app.Run([]string{"status", "--json"}); code != 0 {
+		t.Fatalf("status --json exit = %d, stderr = %s", code, errOut)
+	}
+	statusEnv := decodeTestEnvelope(t, out)
+	var statusData map[string]any
+	if err := json.Unmarshal(statusEnv.Data, &statusData); err != nil {
+		t.Fatal(err)
+	}
+	if statusData["keyring_user"] != agy.KeyringUser {
+		t.Fatalf("status keyring_user = %v, want %q", statusData["keyring_user"], agy.KeyringUser)
+	}
+}

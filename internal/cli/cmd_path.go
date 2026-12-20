@@ -17,7 +17,7 @@ func (a *App) cmdPath(args []string) int {
 		"encryption_key":    a.Store.Vault.KeyPath,
 		"agy_token_file":    a.Storage.FilePath,
 		"keyring_service":   a.Storage.Service,
-		"keyring_user":      a.Storage.User,
+		"keyring_user":      a.Storage.KeyringAccount(),
 		"keyring_available": a.Storage.KeyringAvailable(),
 	}
 	if a.Storage.DesktopFilePath != "" {
@@ -48,6 +48,6 @@ func (a *App) cmdPath(args []string) int {
 			fmt.Fprintf(a.Out, "desktop data:  %s\n", a.Desktop.DataDir)
 		}
 	}
-	fmt.Fprintf(a.Out, "keyring:       %s / %s\n", a.Storage.Service, a.Storage.User)
+	fmt.Fprintf(a.Out, "keyring:       %s / %s\n", a.Storage.Service, a.Storage.KeyringAccount())
 	return 0
 }

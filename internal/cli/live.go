@@ -2,9 +2,11 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fikrilal/agy-auth/internal/agy"
@@ -300,6 +302,10 @@ func (s *liveState) quotaErrors() int {
 }
 
 func (a *App) loadLiveRows(mode liveMode, withUsage bool) ([]accountRow, string, error) {
+	return a.loadLiveRowsContext(context.Background(), mode, withUsage)
+}
+
+func (a *App) loadLiveRowsContext(ctx context.Context, mode liveMode, withUsage bool) ([]accountRow, string, error) {
 	reg, err := a.Store.Load()
 	if err != nil {
 		return nil, "", err
@@ -313,12 +319,22 @@ func (a *App) loadLiveRows(mode liveMode, withUsage bool) ([]accountRow, string,
 	}
 
 	activeID := ""
+	var liveToken *agy.TokenFile
 	if readErr == nil {
 		if matched, _ := reg.Match(read.Raw); matched != nil {
 			activeID = matched.ID
+			liveToken, _ = agy.ParseTokenFile(read.Raw)
 		}
 	}
 	rows := a.pickerRows(reg.Accounts, activeID, accountNumbers(reg))
+	if liveToken != nil {
+		for i := range rows {
+			if rows[i].Active {
+				rows[i].token = liveToken
+				break
+			}
+		}
+	}
 	if mode == liveModeList && readErr == nil && activeID == "" {
 		if tf, err := agy.ParseTokenFile(read.Raw); err == nil {
 			row := accountRow{
@@ -340,7 +356,7 @@ func (a *App) loadLiveRows(mode liveMode, withUsage bool) ([]accountRow, string,
 		}
 	}
 	if withUsage {
-		a.enrichUsageFull(rows)
+		a.enrichUsageFullContext(ctx, rows)
 	}
 	return rows, source, nil
 }
@@ -562,15 +578,36 @@ func (a *App) runLive(mode liveMode, logout bool, switchOpts switchOptions) int 
 		<-done
 	}()
 	refreshCh := make(chan liveRefreshResult, 4)
+	var refreshWG sync.WaitGroup
+	var refreshCancel context.CancelFunc
+	cancelRefresh := func() {
+		if refreshCancel != nil {
+			refreshCancel()
+			refreshCancel = nil
+		}
+	}
+	defer func() {
+		cancelRefresh()
+		refreshWG.Wait()
+	}()
 	startRefresh := func() {
 		if state.refreshing {
 			return
 		}
+		cancelRefresh()
+		ctx, cancel := context.WithCancel(context.Background())
+		refreshCancel = cancel
 		state.refreshing = true
 		gen := state.gen
+		refreshWG.Add(1)
 		go func() {
-			rows, source, err := a.loadLiveRows(mode, true)
-			refreshCh <- liveRefreshResult{gen: gen, rows: rows, source: source, err: err}
+			defer refreshWG.Done()
+			defer cancel()
+			rows, source, err := a.loadLiveRowsContext(ctx, mode, true)
+			select {
+			case refreshCh <- liveRefreshResult{gen: gen, rows: rows, source: source, err: err}:
+			case <-ctx.Done():
+			}
 		}()
 	}
 

@@ -25,25 +25,34 @@ type usageRowResult struct {
 type usageFetcher func(ctx context.Context, key string, token *agy.TokenFile) usageRowResult
 
 func (a *App) enrichUsage(rows []accountRow) map[string]int {
+	return a.enrichUsageContext(context.Background(), rows)
+}
+
+func (a *App) enrichUsageContext(parent context.Context, rows []accountRow) map[string]int {
 	if a.Usage == nil {
 		return nil
 	}
-	return a.enrichRows(rows, func(ctx context.Context, key string, token *agy.TokenFile) usageRowResult {
+	return a.enrichRowsContext(parent, rows, func(ctx context.Context, key string, token *agy.TokenFile) usageRowResult {
 		snapshot, err := a.Usage.Fetch(ctx, key, token)
 		return usageRowResult{snapshot: snapshot, err: err}
 	})
 }
 
 func (a *App) enrichUsageFull(rows []accountRow) map[string]int {
+	return a.enrichUsageFullContext(context.Background(), rows)
+}
+
+func (a *App) enrichUsageFullContext(parent context.Context, rows []accountRow) map[string]int {
 	if a.UsageFull == nil {
-		return a.enrichUsage(rows)
+		return a.enrichUsageContext(parent, rows)
 	}
-	return a.enrichRows(rows, func(ctx context.Context, key string, token *agy.TokenFile) usageRowResult {
+	return a.enrichRowsContext(parent, rows, func(ctx context.Context, key string, token *agy.TokenFile) usageRowResult {
 		full, err := a.UsageFull.FetchFull(ctx, key, token)
-		if err != nil {
-			return usageRowResult{err: err}
+		rowErr := err
+		if rowErr == nil {
+			rowErr = full.Err
 		}
-		result := usageRowResult{snapshot: full.Snapshot, err: full.Err}
+		result := usageRowResult{snapshot: full.Snapshot, err: rowErr}
 		if full.Detail.Buckets != nil {
 			detail := full.Detail
 			result.detail = &detail
@@ -56,9 +65,12 @@ func (a *App) enrichUsageFull(rows []accountRow) map[string]int {
 	})
 }
 
-func (a *App) enrichRows(rows []accountRow, fetch usageFetcher) map[string]int {
+func (a *App) enrichRowsContext(parent context.Context, rows []accountRow, fetch usageFetcher) map[string]int {
 	if fetch == nil || len(rows) == 0 {
 		return nil
+	}
+	if parent == nil {
+		parent = context.Background()
 	}
 	type job struct {
 		index int
@@ -79,7 +91,7 @@ func (a *App) enrichRows(rows []accountRow, fetch usageFetcher) map[string]int {
 	stop := a.startSpinner("Fetching quota...")
 	defer stop()
 
-	ctx, cancel := context.WithTimeout(context.Background(), usageFetchTimeout)
+	ctx, cancel := context.WithTimeout(parent, usageFetchTimeout)
 	defer cancel()
 	queue := make(chan job)
 	var wait sync.WaitGroup
@@ -94,6 +106,9 @@ func (a *App) enrichRows(rows []accountRow, fetch usageFetcher) map[string]int {
 		go func() {
 			defer wait.Done()
 			for job := range queue {
+				if ctx.Err() != nil {
+					return
+				}
 				result := fetch(ctx, job.key, job.token)
 				if result.snapshot.Plan != "" {
 					rows[job.index].Plan = result.snapshot.Plan
@@ -120,8 +135,13 @@ func (a *App) enrichRows(rows []accountRow, fetch usageFetcher) map[string]int {
 			}
 		}()
 	}
+enqueue:
 	for _, job := range jobs {
-		queue <- job
+		select {
+		case queue <- job:
+		case <-ctx.Done():
+			break enqueue
+		}
 	}
 	close(queue)
 	wait.Wait()

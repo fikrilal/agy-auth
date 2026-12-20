@@ -20,8 +20,8 @@ const (
 )
 
 // TokenFile mirrors the JSON document Antigravity CLI stores in the OS keyring
-// (service "gemini", account "antigravity") and in the file fallback at
-// ~/.gemini/antigravity-cli/antigravity-oauth-token.
+// (service "gemini", account "antigravity" or "antigravity-unified") and in the
+// file fallback at ~/.gemini/antigravity-cli/antigravity-oauth-token.
 type TokenFile struct {
 	Token            Token  `json:"token"`
 	AuthMethod       string `json:"auth_method"`
@@ -71,17 +71,18 @@ func ParseTokenFile(raw []byte) (*TokenFile, error) {
 	if tf.Token.AccessToken == "" && tf.Token.RefreshToken == "" {
 		return nil, errors.New("credential document has neither access_token nor refresh_token")
 	}
-	if tf.Unified {
-		tf.raw = append(json.RawMessage(nil), raw...)
-	}
+	tf.raw = append(json.RawMessage(nil), raw...)
 	return &tf, nil
 }
 
-// NativeCredential returns the original unified credential JSON when available.
-// It may contain fields understood by newer versions of agy but not by agy-auth.
+// NativeCredential returns a copy of the original credential JSON when parsed
+// from raw bytes, preserving fields understood by newer versions of agy.
 func (t *TokenFile) NativeCredential() ([]byte, error) {
+	if t == nil {
+		return nil, errors.New("credential document is nil")
+	}
 	if len(t.raw) > 0 {
-		return t.raw, nil
+		return append([]byte(nil), t.raw...), nil
 	}
 	return json.Marshal(t)
 }
