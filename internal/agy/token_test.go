@@ -186,3 +186,52 @@ func TestWithGCPOptionsPreservesUnknownFields(t *testing.T) {
 		t.Errorf("unknown field lost: %+v", doc)
 	}
 }
+
+func TestTokenFileUnifiedAndNativeCredential(t *testing.T) {
+	raw := []byte(`{"unified":true,"id_token_email":"user@example.com","tier_display_name":"Google AI Pro","extra_field":"preserve","token":{"refresh_token":"r1"}}`)
+	tf, err := ParseTokenFile(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tf.Unified || tf.TierDisplayName != "Google AI Pro" {
+		t.Fatalf("parsed unified fields = %+v", tf)
+	}
+	first, err := tf.NativeCredential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(first) != string(raw) {
+		t.Fatalf("NativeCredential = %q, want %q", first, raw)
+	}
+	// Mutating the returned slice must not alter future calls.
+	first[0] = 'X'
+	second, err := tf.NativeCredential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(second) != string(raw) {
+		t.Fatalf("NativeCredential leaked internal buffer: %q", second)
+	}
+
+	// Non-unified parsed documents also preserve raw unknown fields.
+	legacyRaw := []byte(`{"auth_method":"consumer","extra_legacy":123,"token":{"refresh_token":"r2"}}`)
+	legacyTF, err := ParseTokenFile(legacyRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyOut, err := legacyTF.NativeCredential()
+	if err != nil || string(legacyOut) != string(legacyRaw) {
+		t.Fatalf("legacy NativeCredential = %q, err = %v", legacyOut, err)
+	}
+
+	// Struct literal without raw bytes marshals cleanly; nil receiver fails.
+	literal := &TokenFile{Unified: true, Token: Token{RefreshToken: "r3"}}
+	marshaled, err := literal.NativeCredential()
+	if err != nil || !strings.Contains(string(marshaled), `"unified":true`) {
+		t.Fatalf("literal NativeCredential = %q, err = %v", marshaled, err)
+	}
+	var nilTF *TokenFile
+	if _, err := nilTF.NativeCredential(); err == nil {
+		t.Fatal("expected error for nil TokenFile")
+	}
+}

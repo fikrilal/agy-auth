@@ -1,6 +1,6 @@
 # ADR-0006: Select the Antigravity Keychain account on macOS
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-16
 - **Related:** [PR #6](https://github.com/fikrilal/agy-auth/pull/6)
 
@@ -19,4 +19,4 @@ Detect the unified Keychain item on macOS and use one slot for every keyring ope
 
 ## Consequences
 
-No migration or snapshot format change is needed. A legacy installation with a leftover unified item can force the legacy slot. Auto mode probes once when a command starts. Regression tests use a stub for the probe, without touching the real Keychain.
+No migration or snapshot format change is needed. A legacy installation with a leftover unified item can force the legacy slot. Auto mode probes lazily once on first keyring access (commands like `--help` and `version` do not probe). Regression tests use a stub for the probe, without touching the real Keychain.

@@ -99,14 +99,15 @@ func (a *App) cmdUsageAll() int {
 	if len(reg.Accounts) == 0 {
 		return a.failCode("account_not_found", "Run `agy-auth add` or `agy-auth login` first.", "no stored accounts")
 	}
-	activeID := reg.Active
+	activeID := ""
 	var liveToken *agy.TokenFile
 	if read, err := a.Storage.Read(); err == nil {
-		activeID = ""
 		if matched, _ := reg.Match(read.Raw); matched != nil {
 			activeID = matched.ID
 			liveToken, _ = agy.ParseTokenFile(read.Raw)
 		}
+	} else if !errors.Is(err, agy.ErrNoCredentials) {
+		a.warn("%v", err)
 	}
 	rows := a.pickerRows(reg.Accounts, activeID, accountNumbers(reg))
 	accounts := make([]usageAccount, len(rows))
@@ -328,6 +329,13 @@ func (a *App) usageTarget(reg *registry.Registry, query string) (*registry.Accou
 		if code != 0 {
 			return nil, nil, code
 		}
+		if read, err := a.Storage.Read(); err == nil {
+			if matched, _ := reg.Match(read.Raw); matched != nil && matched.ID == selected.ID {
+				if liveTF, parseErr := agy.ParseTokenFile(read.Raw); parseErr == nil {
+					return selected, liveTF, 0
+				}
+			}
+		}
 		raw, err := a.Store.LoadToken(selected.ID)
 		if err != nil {
 			return nil, nil, a.failCode("registry_error", "Run `agy-auth status` to check storage health.", "could not read the stored credential for %s", selected.DisplayName())
@@ -381,6 +389,8 @@ func (a *App) quotaFailure(err error, label string) int {
 		hint = "Sign in again with `agy-auth login`."
 	case errors.Is(err, usage.ErrForbidden), errors.Is(err, usage.ErrUnsupported):
 		hint = "This account may not expose quota data."
+	case errors.Is(err, usage.ErrUnavailable):
+		hint = "Check that agy is installed (or set AGY_AUTH_AGY_PATH) and try again."
 	}
 	return a.failCode(code, hint, "could not fetch quota details for %s (%s)", label, usage.ShortError(err))
 }

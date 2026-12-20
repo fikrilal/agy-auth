@@ -49,7 +49,7 @@ agy credential (OS keyring or file)
 keyring + file mirror -> restart agy
 ```
 
-- Keyring item: service `gemini`, account `antigravity`.
+- Keyring item: service `gemini`, account `antigravity` (or `antigravity-unified` on macOS when present / `AGY_AUTH_UNIFIED=1`).
 - File fallback: `~/.gemini/antigravity-cli/antigravity-oauth-token`.
 - CLI installation id: `~/.gemini/antigravity-cli/installation_id`, with a per-account copy at `accounts/<id>.installation_id`.
 - Desktop updater id: `.updaterId` in the Antigravity user-data directory, with a per-account copy at `desktop/<id>/.updaterId`.

@@ -42,7 +42,7 @@ Account tables show `PLAN`, `5H`, `WEEKLY`, `GROUP`, `5H RESET`, and `WEEKLY RES
 
 `list` fetches the current plan and grouped quota summary from the Antigravity Code Assist backend. The quota source uses the project ID cached by `agy`, an `antigravity/cli` User-Agent, and the account's access token; expired access tokens are refreshed in memory through the same OAuth client used by `login`. Results are cached for 60 seconds (or the live interval while a live view is running). Quota failures are non-fatal: the table shows `-` (or cached values marked `*`) and JSON rows carry `usage_error`. Use `list --no-usage` to skip the lookup, or `list --all` to show all quota groups across all accounts.
 
-For a saved unified OAuth credential, quota lookups use `agy usage --json` instead of the legacy API. Set `AGY_AUTH_AGY_PATH` if the CLI is not on `PATH`. Each lookup runs in a private temporary home, checks the account identity, and removes the temporary files when finished; it does not switch your live account.
+For a unified OAuth credential, quota lookups use `agy usage --json` instead of the legacy API. Set `AGY_AUTH_AGY_PATH` if the CLI is not on `PATH`. Each lookup runs in a private temporary home, checks the account identity, and removes the temporary files when finished; it does not switch your live account.
 
 `agy-auth usage` shows the same grouped quota data as `agy /usage`: `Gemini Models`, `Claude and GPT models`, and any tier-specific group such as Ultra. Each group row has its 5-hour and weekly remaining percentages and reset times. `usage --all` compares every stored account, with a blank line between account blocks; a query selects one account.
 
@@ -139,7 +139,7 @@ Usage and operation errors use the same envelope:
 }
 ```
 
-`command` is always the canonical command name, even when an alias is used. `plan` and `usage` are omitted when quota data is unavailable. `usage_error` carries a short stable code (`missing_auth`, `auth`, `forbidden`, `unsupported`, `timeout`, `network`, `invalid_response`, `refresh_failed`, or `http_<status>`); `usage.stale: true` marks cached values retained after a failed refresh. Each `five_hour`/`weekly` window may include a `group` field naming the quota group that supplied the limiting value.
+`command` is always the canonical command name, even when an alias is used. `plan` and `usage` are omitted when quota data is unavailable. `usage_error` carries a short stable code (`missing_auth`, `auth`, `forbidden`, `unsupported`, `unavailable`, `timeout`, `network`, `invalid_response`, `refresh_failed`, or `http_<status>`); `usage.stale: true` marks cached values retained after a failed refresh. Each `five_hour`/`weekly` window may include a `group` field naming the quota group that supplied the limiting value.
 
 `usage --json` returns `account`, `email`, `updated_at`, and a `groups` array. Each group has a `name`, `description`, and `buckets`; each bucket has `id`, `name`, `window` (`5h`/`weekly`), `remaining_fraction`, `remaining_percent`, and `reset_time`. `usage --all --json` returns an `accounts` array with the same group data plus `usage_error`. `config live --json` returns `live_interval_seconds`.
 
@@ -162,9 +162,10 @@ Usage errors print `error:`, the command's `Usage:` block, and a `hint:` on stde
 | Variable | Purpose |
 |----------|---------|
 | `AGY_AUTH_HOME` | Override the registry directory |
+| `AGY_AUTH_UNIFIED` | Set to `1` to force the `antigravity-unified` keyring account or `0` to force `antigravity` without probing |
 | `AGY_AUTH_STORAGE=file` | Disable keyring access and use only the file backend |
 | `AGY_AUTH_AGY_TOKEN_FILE` | Override the agy fallback token path |
-| `AGY_AUTH_AGY_PATH` | Override the `agy` executable path used for OAuth client discovery and `login --via-agy` |
+| `AGY_AUTH_AGY_PATH` | Override the `agy` executable path used for OAuth client discovery, `login --via-agy`, and unified quota lookups |
 | `AGY_AUTH_DESKTOP_TOKEN_FILE` | Override the Desktop standalone fallback token path (`~/.gemini/jetski-standalone-oauth-token`) |
 | `AGY_DESKTOP_HOME` | Override the Antigravity Desktop user-data directory |
 | `AGY_DESKTOP_DATA_DIR` | Override the Antigravity Desktop `language_server` data directory (`~/.gemini/antigravity`) |

@@ -6,7 +6,7 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
-- On macOS, use the unified Antigravity Keychain account when it exists so `switch` updates the credential read by recent versions of `agy`.
+- On macOS, lazily detect and use the unified Antigravity Keychain account (`antigravity-unified`) when it exists (with `AGY_AUTH_UNIFIED=1|0` to override without probing) so `switch` updates the credential read by recent versions of `agy`.
 - Read quota groups for unified OAuth credentials using `agy usage --json` in an isolated home instead of showing blank 5-hour and weekly limits.
 
 ## [0.5.3] - 2026-11-23

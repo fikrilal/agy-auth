@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/fikrilal/agy-auth/internal/backup"
@@ -32,17 +34,30 @@ var (
 // unavailable. agy-auth mirrors writes to both locations so switching works in
 // desktop and headless environments.
 type Storage struct {
-	Service         string
+	Service string
+	// User is the initial keyring account when configured explicitly. Callers
+	// should read the active slot via KeyringAccount() so lazy macOS selection
+	// is respected consistently across reads, writes, and deletes.
 	User            string
 	FilePath        string
 	DesktopFilePath string
 	SettingsPath    string
 	NoKeyring       bool
 	Backup          *backup.Store
+
+	userOnce     sync.Once
+	resolvedUser string
+	resolveUser  func() string
+
+	probeMu   sync.Mutex
+	hasProbed bool
+	probedVal string
+	probedErr error
 }
 
 func DefaultStorage() *Storage {
 	tokenFile := defaultTokenFilePath()
+	override := strings.TrimSpace(os.Getenv("AGY_AUTH_UNIFIED"))
 	storage := &Storage{
 		Service:         KeyringService,
 		FilePath:        tokenFile,
@@ -50,25 +65,90 @@ func DefaultStorage() *Storage {
 		SettingsPath:    defaultSettingsFilePath(tokenFile),
 		NoKeyring:       os.Getenv("AGY_AUTH_STORAGE") == "file",
 	}
-	storage.User = selectKeyringUser(runtime.GOOS, os.Getenv("AGY_AUTH_UNIFIED"), storage.KeyringAvailable(), func() error {
-		_, err := keyringGet(KeyringService, unifiedKeyringUser)
-		if errors.Is(err, keyring.ErrNotFound) {
-			return ErrNoCredentials
+	if override == "1" || override == "0" || runtime.GOOS != "darwin" {
+		storage.User = selectKeyringUser(runtime.GOOS, override, false, nil)
+	} else {
+		storage.resolveUser = func() string {
+			return selectKeyringUser(runtime.GOOS, override, storage.KeyringAvailable(), storage.probeUnifiedKeyring)
 		}
-		return err
-	})
+	}
 	return storage
+}
+
+func (s *Storage) probeUnifiedKeyring() error {
+	service := s.Service
+	if service == "" {
+		service = KeyringService
+	}
+	value, err := keyringGet(service, unifiedKeyringUser)
+	if errors.Is(err, keyring.ErrNotFound) {
+		return ErrNoCredentials
+	}
+	// Cache the probed result once for the first readKeyring() call so macOS
+	// auto mode does not pay a duplicate Keychain read/prompt/timeout.
+	s.probeMu.Lock()
+	s.hasProbed = true
+	s.probedVal = value
+	s.probedErr = err
+	s.probeMu.Unlock()
+	return err
+}
+
+func (s *Storage) consumeProbedKeyring(account string) (string, error, bool) {
+	if account != unifiedKeyringUser {
+		return "", nil, false
+	}
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	if !s.hasProbed {
+		return "", nil, false
+	}
+	val, err := s.probedVal, s.probedErr
+	s.hasProbed = false
+	s.probedVal = ""
+	s.probedErr = nil
+	return val, err, true
+}
+
+func (s *Storage) clearProbedKeyring() {
+	s.probeMu.Lock()
+	s.hasProbed = false
+	s.probedVal = ""
+	s.probedErr = nil
+	s.probeMu.Unlock()
+}
+
+// KeyringAccount returns the selected OS keyring account name for this Storage,
+// resolving at most once so reads, writes, and deletes always target the same
+// slot while commands that never touch the keyring avoid probing.
+func (s *Storage) KeyringAccount() string {
+	if s == nil {
+		return KeyringUser
+	}
+	s.userOnce.Do(func() {
+		if s.User != "" {
+			s.resolvedUser = s.User
+			return
+		}
+		if s.resolveUser != nil {
+			s.resolvedUser = s.resolveUser()
+		}
+		if s.resolvedUser == "" {
+			s.resolvedUser = KeyringUser
+		}
+	})
+	return s.resolvedUser
 }
 
 // Select a single slot per invocation so reads, writes, and deletes agree.
 func selectKeyringUser(goos, override string, available bool, probeUnified func() error) string {
-	switch override {
+	switch strings.TrimSpace(override) {
 	case "1":
 		return unifiedKeyringUser
 	case "0":
 		return KeyringUser
 	}
-	if goos == "darwin" && available {
+	if goos == "darwin" && available && probeUnified != nil {
 		// An inaccessible slot may still be the one agy reads. Only a definite
 		// miss permits falling back to the legacy slot.
 		if err := probeUnified(); !errors.Is(err, ErrNoCredentials) {
@@ -253,7 +333,7 @@ func (s *Storage) DeleteDesktopToken() error {
 }
 
 func (s *Storage) KeyringAvailable() bool {
-	if s.NoKeyring {
+	if s == nil || s.NoKeyring {
 		return false
 	}
 	if runtime.GOOS == "linux" && os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" && os.Getenv("XDG_RUNTIME_DIR") == "" {
@@ -266,8 +346,18 @@ func (s *Storage) readKeyring() ([]byte, error) {
 	if !s.KeyringAvailable() {
 		return nil, ErrNoCredentials
 	}
-	value, err := keyringGet(s.Service, s.User)
+	account := s.KeyringAccount()
+	if value, err, ok := s.consumeProbedKeyring(account); ok {
+		if err != nil {
+			return nil, err
+		}
+		return []byte(value), nil
+	}
+	value, err := keyringGet(s.Service, account)
 	if err != nil {
+		if errors.Is(err, keyring.ErrNotFound) {
+			return nil, ErrNoCredentials
+		}
 		return nil, err
 	}
 	return []byte(value), nil
@@ -277,14 +367,18 @@ func (s *Storage) writeKeyring(raw []byte) error {
 	if !s.KeyringAvailable() {
 		return errors.New("OS keyring unavailable")
 	}
-	return keyringSet(s.Service, s.User, string(raw))
+	account := s.KeyringAccount()
+	s.clearProbedKeyring()
+	return keyringSet(s.Service, account, string(raw))
 }
 
 func (s *Storage) deleteKeyring() error {
 	if !s.KeyringAvailable() {
 		return ErrNoCredentials
 	}
-	err := keyringDelete(s.Service, s.User)
+	account := s.KeyringAccount()
+	s.clearProbedKeyring()
+	err := keyringDelete(s.Service, account)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return ErrNoCredentials
 	}

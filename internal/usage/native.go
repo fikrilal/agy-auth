@@ -9,8 +9,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/fikrilal/agy-auth/internal/agy"
+)
+
+const (
+	nativeCommandTimeout = 20 * time.Second
+	nativeWaitDelay      = 2 * time.Second
 )
 
 // fetchNativeGroups lets agy handle unified token refresh and quota routing.
@@ -63,23 +69,23 @@ func (c *Client) fetchNativeGroups(ctx context.Context, token *agy.TokenFile) (G
 		return Groups{}, err
 	}
 	groups, err := parseNativeGroups(payload)
+	if err != nil {
+		return Groups{}, err
+	}
 	groups.UpdatedAt = c.now().UTC()
-	return groups, err
+	return groups, nil
 }
 
 func runNativeUsageCommand(ctx context.Context, binary, home string, args ...string) ([]byte, error) {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, nativeCommandTimeout)
+		defer cancel()
+	}
 	command := exec.CommandContext(ctx, binary, args...)
 	command.Dir = home
-	command.Env = append(command.Environ(),
-		"HOME="+home, "USERPROFILE="+home,
-		"APPDATA="+filepath.Join(home, "AppData", "Roaming"),
-		"LOCALAPPDATA="+filepath.Join(home, "AppData", "Local"),
-		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
-		"XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
-		"XDG_DATA_HOME="+filepath.Join(home, ".local", "share"),
-		"XDG_STATE_HOME="+filepath.Join(home, ".local", "state"),
-		"XDG_RUNTIME_DIR=", "DBUS_SESSION_BUS_ADDRESS=", "AGY_CLI_DISABLE_AUTO_UPDATE=1",
-	)
+	command.WaitDelay = nativeWaitDelay
+	command.Env = isolatedNativeEnv(os.Environ(), home)
 	var out nativeOutput
 	command.Stdout = &out
 	if err := command.Run(); err != nil {
@@ -92,6 +98,63 @@ func runNativeUsageCommand(ctx context.Context, binary, home string, args ...str
 		return nil, ErrUnavailable
 	}
 	return out.buffer.Bytes(), nil
+}
+
+func isolatedNativeEnv(base []string, home string) []string {
+	stripped := map[string]bool{
+		"HOME":                           true,
+		"USERPROFILE":                    true,
+		"HOMEDRIVE":                      true,
+		"HOMEPATH":                       true,
+		"APPDATA":                        true,
+		"LOCALAPPDATA":                   true,
+		"XDG_CONFIG_HOME":                true,
+		"XDG_CACHE_HOME":                 true,
+		"XDG_DATA_HOME":                  true,
+		"XDG_STATE_HOME":                 true,
+		"XDG_RUNTIME_DIR":                true,
+		"DBUS_SESSION_BUS_ADDRESS":       true,
+		"AGY_CLI_DISABLE_AUTO_UPDATE":    true,
+		"FORCE_COLOR":                    true,
+		"CLICOLOR_FORCE":                 true,
+		"NO_COLOR":                       true,
+		"ANTIGRAVITY_PROJECT_ID":         true,
+		"GEMINI_DEFAULT_PROJECT":         true,
+		"GOOGLE_CLOUD_PROJECT":           true,
+		"CLOUDSDK_CORE_PROJECT":          true,
+		"GEMINI_API_KEY":                 true,
+		"GOOGLE_APPLICATION_CREDENTIALS": true,
+		"AGY_AUTH_UNIFIED":               true,
+	}
+	env := make([]string, 0, len(base)+14)
+	for _, entry := range base {
+		key, _, ok := strings.Cut(entry, "=")
+		if ok && stripped[strings.ToUpper(key)] {
+			continue
+		}
+		env = append(env, entry)
+	}
+	// Point DBUS_SESSION_BUS_ADDRESS at a nonexistent socket inside the temp
+	// home instead of empty string: godbus falls back to /run/user/<uid>/bus
+	// (or dbus-launch) when the variable is empty.
+	env = append(env,
+		"HOME="+home,
+		"USERPROFILE="+home,
+		"APPDATA="+filepath.Join(home, "AppData", "Roaming"),
+		"LOCALAPPDATA="+filepath.Join(home, "AppData", "Local"),
+		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
+		"XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
+		"XDG_DATA_HOME="+filepath.Join(home, ".local", "share"),
+		"XDG_STATE_HOME="+filepath.Join(home, ".local", "state"),
+		"XDG_RUNTIME_DIR=",
+		"DBUS_SESSION_BUS_ADDRESS=unix:path="+filepath.Join(home, "disabled-dbus"),
+		"AGY_CLI_DISABLE_AUTO_UPDATE=1",
+		"NO_COLOR=1",
+	)
+	if vol := filepath.VolumeName(home); vol != "" {
+		env = append(env, "HOMEDRIVE="+vol, "HOMEPATH="+strings.TrimPrefix(home, vol))
+	}
+	return env
 }
 
 type nativeOutput struct {
@@ -108,13 +171,23 @@ func (b *nativeOutput) Write(p []byte) (int, error) {
 }
 
 func nativeIdentityMatches(output, email string) bool {
+	email = strings.TrimSpace(email)
+	if email == "" {
+		return false
+	}
 	for _, line := range strings.Split(output, "\n") {
-		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "Signed in as ")
-		if !ok {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "Signed in as")
+		if !ok || rest == "" || (rest[0] != ' ' && rest[0] != '\t') {
 			continue
 		}
-		identity, _, _ := strings.Cut(rest, " ")
-		return strings.EqualFold(identity, email)
+		fields := strings.Fields(rest)
+		if len(fields) == 0 {
+			continue
+		}
+		identity := strings.Trim(fields[0], "<>.,;:)")
+		if strings.EqualFold(identity, email) {
+			return true
+		}
 	}
 	return false
 }
@@ -168,9 +241,19 @@ func parseNativeGroups(payload []byte) (Groups, error) {
 }
 
 func nativeSnapshot(groups Groups, token *agy.TokenFile) Snapshot {
-	plan := tierLabel(token.UserTier)
-	if plan == "" {
-		plan = strings.TrimPrefix(strings.TrimSpace(token.TierDisplayName), "Google AI ")
+	plan := ""
+	if token != nil {
+		plan = tierLabel(token.UserTier)
+		if plan == "" {
+			plan = strings.TrimPrefix(strings.TrimSpace(token.TierDisplayName), "Google AI ")
+		}
+		if plan == "" {
+			plan = strings.TrimSpace(token.UserTier)
+		}
+		isGCP := strings.EqualFold(strings.TrimSpace(token.AuthMethod), agy.AuthMethodGCP) && strings.TrimSpace(token.ProjectID) != ""
+		if isGCP && (plan == "" || strings.EqualFold(plan, "Free")) {
+			plan = "PayGo"
+		}
 	}
 	snapshot := Snapshot{Plan: plan, UpdatedAt: groups.UpdatedAt}
 	for _, group := range groups.Groups {

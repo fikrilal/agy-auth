@@ -60,6 +60,14 @@ func (a *App) cmdRotate(args []string) int {
 
 	numbers := accountNumbers(reg)
 	rows := a.pickerRows(reg.Accounts, activeID, numbers)
+	if matched != nil && current != nil {
+		for i := range rows {
+			if rows[i].ID == matched.ID {
+				rows[i].token = current
+				break
+			}
+		}
+	}
 	if !a.JSON && a.OutTTY {
 		fmt.Fprintln(a.Out, "Checking quota across accounts...")
 	}

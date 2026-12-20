@@ -33,7 +33,7 @@
 
 ## Invariants
 
-- agy keyring item: service `gemini`, account `antigravity`.
+- agy keyring item: service `gemini`, account `antigravity` (or `antigravity-unified` on macOS when present / `AGY_AUTH_UNIFIED=1`).
 - File fallback: `~/.gemini/antigravity-cli/antigravity-oauth-token`.
 - Credential JSON: `token{access_token,token_type,refresh_token,expiry}`, `auth_method`, `id_token`. Preserve unknown fields by writing snapshots raw.
 - Registry: `~/.config/agy-auth/registry.json` plus `accounts/<id>.json`; directories `0700`, files `0600`.
