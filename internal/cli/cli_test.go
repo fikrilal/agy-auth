@@ -4202,3 +4202,88 @@ func TestPathAndStatusUseKeyringAccount(t *testing.T) {
 		t.Fatalf("status keyring_user = %v, want %q", statusData["keyring_user"], agy.KeyringUser)
 	}
 }
+
+func TestNativeQuotaFailureKeepsActiveAccount(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("native CLI test stub is a POSIX script")
+	}
+	env := newTestEnv(t, true)
+	app, _, _ := env.app("")
+	first, err := app.Store.Upsert(env.raw, "first", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addSecondAccount(t, env, "second@example.com", "subject-2", "refresh-2", "second")
+
+	binary := filepath.Join(env.dir, "fake-agy")
+	script := `#!/bin/sh
+set -eu
+credential="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+if grep -q 'refresh-2' "$credential"; then
+  email=second@example.com
+else
+  email=user@example.com
+fi
+case "$*" in
+  "login --status") printf 'Signed in as %s\n' "$email" ;;
+  "usage --json")
+    if [ "$email" = user@example.com ]; then
+      echo 'private diagnostic' >&2
+      echo 'private diagnostic'
+      exit 1
+    fi
+    printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.64}]}]}}}'
+    ;;
+  *) exit 2 ;;
+esac
+`
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGY_AUTH_AGY_PATH", binary)
+	client := &usage.Client{}
+	for _, args := range [][]string{{"list", "--json"}, {"usage", "--all", "--json"}, {"rotate", "--target=cli", "--json"}} {
+		app, out, errOut := env.app("")
+		app.Usage, app.UsageGroups, app.UsageFull = client, client, client
+		code := app.Run(args)
+		if strings.Contains(out.String()+errOut.String(), "private diagnostic") {
+			t.Fatalf("%s leaked subprocess output", args[0])
+		}
+		envelope := decodeTestEnvelope(t, out)
+		if args[0] == "rotate" {
+			if code != 1 || envelope.Error == nil || envelope.Error.Code != "quota_error" {
+				t.Fatalf("rotate must stop on unknown active quota, got code %d and error %+v", code, envelope.Error)
+			}
+			continue
+		}
+		var data struct {
+			Accounts []struct {
+				Email      string          `json:"email"`
+				UsageError string          `json:"usage_error"`
+				Usage      *usage.Snapshot `json:"usage"`
+				Groups     []usage.Group   `json:"groups"`
+			} `json:"accounts"`
+		}
+		if err := json.Unmarshal(envelope.Data, &data); err != nil || code != 0 || len(data.Accounts) != 2 {
+			t.Fatalf("%s returned code %d, accounts %d, err %v", args[0], code, len(data.Accounts), err)
+		}
+		active, second := data.Accounts[0], data.Accounts[1]
+		if active.Email != "user@example.com" || active.UsageError != "unavailable" || second.Email != "second@example.com" || second.UsageError != "" {
+			t.Fatalf("unexpected account results in %s", args[0])
+		}
+		if args[0] == "list" {
+			if second.Usage == nil || second.Usage.Weekly == nil || second.Usage.Weekly.RemainingPercent != 64 {
+				t.Fatalf("list quota = %+v", second.Usage)
+			}
+		} else if len(second.Groups) != 1 || len(second.Groups[0].Buckets) != 1 || second.Groups[0].Buckets[0].RemainingPercent != 64 {
+			t.Fatalf("usage groups = %+v", second.Groups)
+		}
+	}
+	reg, err := app.Store.Load()
+	if err != nil || reg.Active != first.Account.ID {
+		t.Fatal("active account changed after a failed lookup")
+	}
+	if live, err := os.ReadFile(env.tokenPath); err != nil || !bytes.Equal(live, env.raw) {
+		t.Fatal("live credential changed after a failed lookup")
+	}
+}

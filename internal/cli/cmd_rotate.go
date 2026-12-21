@@ -85,7 +85,10 @@ func (a *App) cmdRotate(args []string) int {
 		activeAccount = reg.FindByID(activeID)
 	}
 
-	if !*force && activeRow != nil && activeRow.ID != "" && quotaDataFresh(activeRow) && !quotaExhausted(activeRow) {
+	if !*force && activeRow != nil && !quotaDataFresh(activeRow) {
+		return a.failCode("quota_error", "Check the active account with `agy-auth usage` and retry.", "could not verify quota for %s, leaving the active account unchanged", activeRow.displayName())
+	}
+	if !*force && quotaAvailable(activeRow) {
 		if a.JSON {
 			if err := a.emitJSON(map[string]any{
 				"rotated": false,
