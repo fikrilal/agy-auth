@@ -57,6 +57,24 @@ func TestParseNativeGroups(t *testing.T) {
 	}
 }
 
+func TestNativeSnapshotMixedGroups(t *testing.T) {
+	payload := []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","remaining_fraction":0.19,"window":"weekly","reset_time":"2026-12-27T15:45:36Z"},{"id":"gemini-5h","remaining_fraction":0,"window":"5h","reset_time":"2026-12-21T21:45:36Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","remaining_fraction":0,"window":"weekly","reset_time":"2026-12-22T13:38:21Z"},{"id":"3p-5h","remaining_fraction":1,"window":"5h"}]}]}}}`)
+	groups, err := parseNativeGroups(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := nativeSnapshot(groups, &agy.TokenFile{TierDisplayName: "Google AI Ultra"})
+	if snapshot.FiveHour == nil || snapshot.FiveHour.RemainingPercent != 0 || snapshot.FiveHour.Group != "Gemini Models" {
+		t.Fatalf("five_hour = %+v", snapshot.FiveHour)
+	}
+	if snapshot.Weekly == nil || snapshot.Weekly.RemainingPercent != 0 || snapshot.Weekly.Group != "Claude and GPT models" {
+		t.Fatalf("weekly = %+v", snapshot.Weekly)
+	}
+	if !snapshot.HasMixedLimitGroups() {
+		t.Fatalf("expected HasMixedLimitGroups() = true for split 0%% windows across different groups")
+	}
+}
+
 func TestNativeOutputLimit(t *testing.T) {
 	var output nativeOutput
 	if _, err := output.Write(make([]byte, maxResponseBytes)); err != nil {

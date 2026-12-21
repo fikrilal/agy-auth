@@ -203,6 +203,9 @@ func (a *App) limitGroupCell(row accountRow) string {
 	if row.Usage == nil {
 		return "-"
 	}
+	if row.Usage.HasMixedLimitGroups() {
+		return "Mixed (5H/Weekly)"
+	}
 	if group := row.Usage.LimitGroup(); group != "" {
 		return group
 	}
