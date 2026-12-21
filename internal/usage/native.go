@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	maxResponseBytes     = 1 << 20
 	nativeCommandTimeout = 20 * time.Second
 	nativeWaitDelay      = 2 * time.Second
 )

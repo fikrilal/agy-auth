@@ -156,14 +156,12 @@ func TestShortError(t *testing.T) {
 		err  error
 		want string
 	}{
+		{nil, ""},
+		{ErrUnavailable, "unavailable"},
 		{ErrMissingAuth, "missing_auth"},
 		{ErrAuth, "auth"},
-		{ErrForbidden, "forbidden"},
 		{ErrTimeout, "timeout"},
-		{ErrNetwork, "network"},
 		{ErrInvalidResponse, "invalid_response"},
-		{ErrRefresh, "refresh_failed"},
-		{&HTTPError{Status: 500}, "http_500"},
 		{errors.New("other"), "unavailable"},
 	}
 	for _, test := range cases {

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/fikrilal/agy-auth/internal/agy"
-	"github.com/fikrilal/agy-auth/internal/oauth"
 	"github.com/fikrilal/agy-auth/internal/registry"
 	"github.com/fikrilal/agy-auth/internal/usage"
 )
@@ -379,18 +378,13 @@ func (a *App) usageTarget(reg *registry.Registry, query string) (*registry.Accou
 
 func (a *App) quotaFailure(err error, label string) int {
 	code := "quota_error"
-	hint := "Try again later; `agy-auth list` still shows the shared quota summary."
+	hint := "Try again later."
 	switch {
-	case errors.Is(err, oauth.ErrClientDiscovery):
+	case errors.Is(err, usage.ErrMissingAuth), errors.Is(err, usage.ErrAuth):
 		code = "credential_error"
-		hint = "Set AGY_AUTH_AGY_PATH to the agy binary, or set AGY_AUTH_CLIENT_ID and AGY_AUTH_CLIENT_SECRET."
-	case errors.Is(err, usage.ErrMissingAuth), errors.Is(err, usage.ErrRefresh), errors.Is(err, usage.ErrAuth):
-		code = "credential_error"
-		hint = "Sign in again with `agy-auth login`."
-	case errors.Is(err, usage.ErrForbidden), errors.Is(err, usage.ErrUnsupported):
-		hint = "This account may not expose quota data."
-	case errors.Is(err, usage.ErrUnavailable):
-		hint = "Check that agy is installed (or set AGY_AUTH_AGY_PATH) and try again."
+		hint = "Check the account email with `agy login --status` and sign in again if needed."
+	case errors.Is(err, usage.ErrUnavailable), errors.Is(err, usage.ErrInvalidResponse):
+		hint = "Check that agy v1.5.22 or later supports `agy usage --json` and set AGY_AUTH_AGY_PATH if needed."
 	}
 	return a.failCode(code, hint, "could not fetch quota details for %s (%s)", label, usage.ShortError(err))
 }

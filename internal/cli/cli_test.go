@@ -2275,19 +2275,19 @@ func TestListUsageFailureIsNonFatal(t *testing.T) {
 
 	snapshot := usage.Snapshot{Plan: "Pro"}
 	app, out, errOut := env.app("")
-	app.Usage = &testUsageProvider{snapshot: snapshot, err: usage.ErrForbidden}
+	app.Usage = &testUsageProvider{snapshot: snapshot, err: usage.ErrUnavailable}
 	if code := app.Run([]string{"list", "--no-sync"}); code != 0 {
 		t.Fatalf("list exit = %d, stderr = %s", code, errOut)
 	}
 	if !strings.Contains(out.String(), "PLAN") || !strings.Contains(out.String(), "Pro") {
 		t.Errorf("list output = %q", out.String())
 	}
-	if !strings.Contains(errOut.String(), "quota lookup failed") || !strings.Contains(errOut.String(), "forbidden") {
+	if !strings.Contains(errOut.String(), "quota lookup failed") || !strings.Contains(errOut.String(), "unavailable") {
 		t.Errorf("stderr = %q", errOut.String())
 	}
 
 	app, out, _ = env.app("")
-	app.Usage = &testUsageProvider{snapshot: snapshot, err: usage.ErrForbidden}
+	app.Usage = &testUsageProvider{snapshot: snapshot, err: usage.ErrUnavailable}
 	if code := app.Run([]string{"list", "--no-sync", "--json"}); code != 0 {
 		t.Fatalf("list json exit = %d", code)
 	}
@@ -2298,7 +2298,7 @@ func TestListUsageFailureIsNonFatal(t *testing.T) {
 	if err := json.Unmarshal(envelope.Data, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if len(payload.Accounts) != 1 || payload.Accounts[0].UsageError != "forbidden" {
+	if len(payload.Accounts) != 1 || payload.Accounts[0].UsageError != "unavailable" {
 		t.Errorf("accounts = %+v", payload.Accounts)
 	}
 }
@@ -2626,15 +2626,15 @@ func TestUsageCommandAllFetchFailure(t *testing.T) {
 		t.Fatalf("add exit = %d, stderr = %s", code, errOut)
 	}
 	app, _, errOut = env.app("")
-	app.UsageGroups = &testGroupsProvider{err: usage.ErrForbidden}
+	app.UsageGroups = &testGroupsProvider{err: usage.ErrUnavailable}
 	if code := app.Run([]string{"usage", "--all"}); code != 0 {
 		t.Fatalf("usage --all exit = %d, stderr = %s", code, errOut)
 	}
-	if !strings.Contains(errOut.String(), "forbidden") {
+	if !strings.Contains(errOut.String(), "unavailable") {
 		t.Errorf("stderr = %q", errOut.String())
 	}
 	app, out, _ := env.app("")
-	app.UsageGroups = &testGroupsProvider{err: usage.ErrForbidden}
+	app.UsageGroups = &testGroupsProvider{err: usage.ErrUnavailable}
 	if code := app.Run([]string{"usage", "--all", "--json"}); code != 0 {
 		t.Fatalf("usage --all json exit = %d", code)
 	}
@@ -2647,7 +2647,7 @@ func TestUsageCommandAllFetchFailure(t *testing.T) {
 	if err := json.Unmarshal(envelope.Data, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if len(payload.Accounts) != 1 || payload.Accounts[0].UsageError != "forbidden" {
+	if len(payload.Accounts) != 1 || payload.Accounts[0].UsageError != "unavailable" {
 		t.Errorf("accounts = %+v", payload.Accounts)
 	}
 }
@@ -2741,7 +2741,7 @@ func TestUsageCommandFetchFailure(t *testing.T) {
 		t.Fatalf("add exit = %d, stderr = %s", code, errOut)
 	}
 	app, out, _ := env.app("")
-	app.UsageGroups = &testGroupsProvider{err: usage.ErrForbidden}
+	app.UsageGroups = &testGroupsProvider{err: usage.ErrUnavailable}
 	if code := app.Run([]string{"usage", "--json"}); code != 1 {
 		t.Fatalf("usage exit = %d", code)
 	}
@@ -2749,7 +2749,7 @@ func TestUsageCommandFetchFailure(t *testing.T) {
 	if envelope.Error == nil || envelope.Error.Code != "quota_error" {
 		t.Fatalf("error = %+v", envelope.Error)
 	}
-	if !strings.Contains(envelope.Error.Message, "forbidden") {
+	if !strings.Contains(envelope.Error.Message, "unavailable") {
 		t.Errorf("message = %q", envelope.Error.Message)
 	}
 }
@@ -4029,7 +4029,7 @@ func TestListAutoSyncWithoutIDTokenDoesNotDuplicateAccount(t *testing.T) {
 	}
 }
 
-func TestUsageDiscoveryFailureHintMentionsAgyPath(t *testing.T) {
+func TestUsageIdentityFailureHint(t *testing.T) {
 	env := newTestEnv(t, true)
 	app, _, errOut := env.app("")
 	if code := app.Run([]string{"add", "--alias", "personal"}); code != 0 {
@@ -4037,9 +4037,7 @@ func TestUsageDiscoveryFailureHintMentionsAgyPath(t *testing.T) {
 	}
 
 	app, out, _ := env.app("")
-	app.UsageGroups = &testGroupsProvider{
-		err: fmt.Errorf("%w: %w", usage.ErrRefresh, oauth.ErrClientDiscovery),
-	}
+	app.UsageGroups = &testGroupsProvider{err: usage.ErrAuth}
 	code := app.Run([]string{"usage", "--json"})
 	if code != 1 {
 		t.Fatalf("usage --json exit = %d, want 1", code)
@@ -4051,8 +4049,8 @@ func TestUsageDiscoveryFailureHintMentionsAgyPath(t *testing.T) {
 	if envl.Error.Code != "credential_error" {
 		t.Errorf("error code = %q, want credential_error", envl.Error.Code)
 	}
-	if !strings.Contains(envl.Error.Hint, "AGY_AUTH_AGY_PATH") {
-		t.Errorf("error hint = %q, want mention of AGY_AUTH_AGY_PATH", envl.Error.Hint)
+	if !strings.Contains(envl.Error.Hint, "agy login --status") {
+		t.Errorf("error hint = %q, want identity check", envl.Error.Hint)
 	}
 }
 
@@ -4064,7 +4062,8 @@ func TestUsageUnavailableFailureHintMentionsAgyPath(t *testing.T) {
 	}
 
 	app, out, _ := env.app("")
-	app.UsageGroups = &testGroupsProvider{err: usage.ErrUnavailable}
+	t.Setenv("AGY_AUTH_AGY_PATH", filepath.Join(t.TempDir(), "missing-agy"))
+	app.UsageGroups = &usage.Client{}
 	if code := app.Run([]string{"usage", "--json"}); code != 1 {
 		t.Fatalf("usage --json exit = %d, want 1", code)
 	}
