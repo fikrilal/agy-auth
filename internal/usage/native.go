@@ -43,17 +43,19 @@ func (c *Client) fetchNativeGroups(ctx context.Context, token *agy.TokenFile) (G
 	}
 	defer os.RemoveAll(home)
 	cliDir := filepath.Join(home, ".gemini", "antigravity-cli")
-	if err := os.MkdirAll(cliDir, 0o700); err != nil {
-		return Groups{}, ErrUnavailable
+	storage := agy.Storage{
+		NoKeyring:    true,
+		FilePath:     filepath.Join(cliDir, "antigravity-oauth-token"),
+		SettingsPath: filepath.Join(cliDir, "settings.json"),
 	}
 	raw, err := token.NativeCredential()
 	if err != nil {
 		return Groups{}, ErrInvalidResponse
 	}
-	if err := os.WriteFile(filepath.Join(cliDir, "antigravity-oauth-token"), raw, 0o600); err != nil {
+	if report := storage.Write(raw); !report.OK() {
 		return Groups{}, ErrUnavailable
 	}
-	if err := agy.SyncSettings(filepath.Join(cliDir, "settings.json"), token.AuthMethod, token.ProjectID, token.Region); err != nil {
+	if err := storage.SyncSettings(token.AuthMethod, token.ProjectID, token.Region); err != nil {
 		return Groups{}, ErrUnavailable
 	}
 
@@ -77,11 +79,8 @@ func (c *Client) fetchNativeGroups(ctx context.Context, token *agy.TokenFile) (G
 }
 
 func runNativeUsageCommand(ctx context.Context, binary, home string, args ...string) ([]byte, error) {
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, nativeCommandTimeout)
-		defer cancel()
-	}
+	ctx, cancel := context.WithTimeout(ctx, nativeCommandTimeout)
+	defer cancel()
 	command := exec.CommandContext(ctx, binary, args...)
 	command.Dir = home
 	command.WaitDelay = nativeWaitDelay
@@ -124,12 +123,13 @@ func isolatedNativeEnv(base []string, home string) []string {
 		"CLOUDSDK_CORE_PROJECT":          true,
 		"GEMINI_API_KEY":                 true,
 		"GOOGLE_APPLICATION_CREDENTIALS": true,
-		"AGY_AUTH_UNIFIED":               true,
+		"GOOGLE_API_KEY":                 true,
 	}
 	env := make([]string, 0, len(base)+14)
 	for _, entry := range base {
 		key, _, ok := strings.Cut(entry, "=")
-		if ok && stripped[strings.ToUpper(key)] {
+		key = strings.ToUpper(key)
+		if ok && (stripped[key] || strings.HasPrefix(key, "AGY_AUTH_")) {
 			continue
 		}
 		env = append(env, entry)

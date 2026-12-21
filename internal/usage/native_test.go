@@ -141,6 +141,9 @@ func TestIsolatedNativeEnv(t *testing.T) {
 		"GEMINI_API_KEY=secret-placeholder",
 		"GOOGLE_APPLICATION_CREDENTIALS=/real/creds.json",
 		"AGY_AUTH_UNIFIED=1",
+		"AGY_AUTH_AGY_TOKEN_FILE=/real/creds",
+		"AGY_AUTH_CLIENT_SECRET=placeholder",
+		"GOOGLE_API_KEY=placeholder",
 		"CUSTOM_KEEP=ok",
 	}
 	env := isolatedNativeEnv(base, home)
@@ -164,7 +167,7 @@ func TestIsolatedNativeEnv(t *testing.T) {
 	if got["NO_COLOR"] != "1" || got["AGY_CLI_DISABLE_AUTO_UPDATE"] != "1" || got["XDG_RUNTIME_DIR"] != "" {
 		t.Fatalf("unexpected control env: NO_COLOR=%q AUTO=%q RUNTIME=%q", got["NO_COLOR"], got["AGY_CLI_DISABLE_AUTO_UPDATE"], got["XDG_RUNTIME_DIR"])
 	}
-	for _, stripped := range []string{"FORCE_COLOR", "CLICOLOR_FORCE", "ANTIGRAVITY_PROJECT_ID", "GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "AGY_AUTH_UNIFIED"} {
+	for _, stripped := range []string{"FORCE_COLOR", "CLICOLOR_FORCE", "ANTIGRAVITY_PROJECT_ID", "GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "AGY_AUTH_UNIFIED", "AGY_AUTH_AGY_TOKEN_FILE", "AGY_AUTH_CLIENT_SECRET", "GOOGLE_API_KEY"} {
 		if _, exists := got[stripped]; exists {
 			t.Errorf("expected %s to be stripped", stripped)
 		}
