@@ -36,7 +36,7 @@ Queries resolve in this order: row number, exact account ID, exact alias, exact 
 
 Rows are ordered active first, then email. The same `01`-style numbers are used by `list`, pickers, and numeric queries. Same-email accounts share a dim header and only the indented child rows are numbered. Tables adapt to terminal width, truncating the account column and dropping lower-priority columns.
 
-Account tables show `PLAN`, `5H`, `WEEKLY`, `GROUP`, `5H RESET`, and `WEEKLY RESET` when quota data is available. Token expiry, auth method, and last-used date are JSON-only. The `GROUP` column identifies the limiting quota group owning the lower of the displayed `5H`/`WEEKLY` values; run `agy-auth list --all` or `agy-auth usage` to see every group explicitly.
+Account tables show `PLAN`, `5H`, `WEEKLY`, `GROUP`, `5H RESET`, and `WEEKLY RESET` when quota data is available. Token expiry, auth method, and last-used date are JSON-only. The `GROUP` column identifies the limiting quota group owning the lower of the displayed `5H`/`WEEKLY` values, or `Mixed (5H/Weekly)` when both windows are constrained by different groups; run `agy-auth list --all` or `agy-auth usage` to see every group explicitly.
 
 ## Quota and live views
 

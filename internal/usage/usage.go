@@ -67,6 +67,21 @@ func (s Snapshot) LimitGroup() string {
 	}
 }
 
+// HasMixedLimitGroups reports whether the 5-hour and weekly windows are both
+// constrained (< 100%) by different named quota groups.
+func (s Snapshot) HasMixedLimitGroups() bool {
+	if s.FiveHour == nil || s.Weekly == nil {
+		return false
+	}
+	if s.FiveHour.Group == "" || s.Weekly.Group == "" {
+		return false
+	}
+	if strings.EqualFold(s.FiveHour.Group, s.Weekly.Group) {
+		return false
+	}
+	return s.FiveHour.RemainingPercent < 100 && s.Weekly.RemainingPercent < 100
+}
+
 type Snapshot struct {
 	Plan      string    `json:"-"`
 	FiveHour  *Window   `json:"five_hour,omitempty"`

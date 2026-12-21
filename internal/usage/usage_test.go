@@ -430,6 +430,78 @@ func TestSnapshotLimitGroup(t *testing.T) {
 	}
 }
 
+func TestSnapshotHasMixedLimitGroups(t *testing.T) {
+	cases := []struct {
+		name     string
+		snapshot Snapshot
+		want     bool
+	}{
+		{
+			name: "split exhausted windows across different groups",
+			snapshot: Snapshot{
+				FiveHour: &Window{RemainingPercent: 0, Group: "Gemini Models"},
+				Weekly:   &Window{RemainingPercent: 0, Group: "Claude and GPT models"},
+			},
+			want: true,
+		},
+		{
+			name: "both windows partially depleted by different groups",
+			snapshot: Snapshot{
+				FiveHour: &Window{RemainingPercent: 75, Group: "Claude and GPT models"},
+				Weekly:   &Window{RemainingPercent: 50, Group: "Gemini Models"},
+			},
+			want: true,
+		},
+		{
+			name: "same group owns both depleted windows",
+			snapshot: Snapshot{
+				FiveHour: &Window{RemainingPercent: 95, Group: "Gemini Models"},
+				Weekly:   &Window{RemainingPercent: 12, Group: "Gemini Models"},
+			},
+			want: false,
+		},
+		{
+			name: "case insensitive group match",
+			snapshot: Snapshot{
+				FiveHour: &Window{RemainingPercent: 40, Group: "Gemini Models"},
+				Weekly:   &Window{RemainingPercent: 20, Group: "gemini models"},
+			},
+			want: false,
+		},
+		{
+			name: "five hour unconstrained at 100 percent",
+			snapshot: Snapshot{
+				FiveHour: &Window{RemainingPercent: 100, Group: "Claude and GPT models"},
+				Weekly:   &Window{RemainingPercent: 58, Group: "Gemini Models"},
+			},
+			want: false,
+		},
+		{
+			name: "both windows unconstrained at 100 percent",
+			snapshot: Snapshot{
+				FiveHour: &Window{RemainingPercent: 100, Group: "Claude and GPT models"},
+				Weekly:   &Window{RemainingPercent: 100, Group: "Gemini Models"},
+			},
+			want: false,
+		},
+		{
+			name: "missing window or group name",
+			snapshot: Snapshot{
+				FiveHour: &Window{RemainingPercent: 0, Group: "Gemini Models"},
+				Weekly:   &Window{RemainingPercent: 0},
+			},
+			want: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.snapshot.HasMixedLimitGroups(); got != tc.want {
+				t.Errorf("HasMixedLimitGroups() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestShortError(t *testing.T) {
 	cases := []struct {
 		err  error

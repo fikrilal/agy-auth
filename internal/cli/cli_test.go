@@ -2186,9 +2186,79 @@ func usageSnapshot() usage.Snapshot {
 	weeklyReset := testNow.Add(6 * 24 * time.Hour)
 	return usage.Snapshot{
 		Plan:      "Pro",
-		FiveHour:  &usage.Window{RemainingPercent: 75, ResetsAt: &fiveReset, Group: "Claude and GPT models"},
+		FiveHour:  &usage.Window{RemainingPercent: 75, ResetsAt: &fiveReset, Group: "Gemini Models"},
 		Weekly:    &usage.Window{RemainingPercent: 50, ResetsAt: &weeklyReset, Group: "Gemini Models"},
 		UpdatedAt: testNow,
+	}
+}
+
+func TestListMixedLimitGroups(t *testing.T) {
+	env := newTestEnv(t, true)
+	app, _, errOut := env.app("")
+	if code := app.Run([]string{"add", "--alias", "personal"}); code != 0 {
+		t.Fatalf("add exit = %d, stderr = %s", code, errOut)
+	}
+
+	fiveReset := testNow.Add(time.Hour)
+	weeklyReset := testNow.Add(17 * time.Hour)
+	mixed := usage.Snapshot{
+		Plan:      "Ultra",
+		FiveHour:  &usage.Window{RemainingPercent: 0, ResetsAt: &fiveReset, Group: "Gemini Models"},
+		Weekly:    &usage.Window{RemainingPercent: 0, ResetsAt: &weeklyReset, Group: "Claude and GPT models"},
+		UpdatedAt: testNow,
+	}
+
+	app, out, errOut := env.app("")
+	app.Width = 120
+	app.Usage = &testUsageProvider{snapshot: mixed}
+	if code := app.Run([]string{"list", "--no-sync"}); code != 0 {
+		t.Fatalf("list exit = %d, stderr = %s", code, errOut)
+	}
+	if !strings.Contains(out.String(), "Mixed (5H/Weekly)") {
+		t.Errorf("expected mixed group indicator in list output: %q", out.String())
+	}
+	if strings.Contains(out.String(), "Gemini Models") {
+		t.Errorf("list output should not misattribute both windows to one group: %q", out.String())
+	}
+
+	app, out, errOut = env.app("")
+	app.Usage = &testUsageProvider{snapshot: mixed}
+	if code := app.Run([]string{"list", "--no-sync", "--json"}); code != 0 {
+		t.Fatalf("list json exit = %d, stderr = %s", code, errOut)
+	}
+	envelope := decodeTestEnvelope(t, out)
+	var payload struct {
+		Accounts []accountRow `json:"accounts"`
+	}
+	if err := json.Unmarshal(envelope.Data, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Accounts) != 1 || payload.Accounts[0].Usage == nil {
+		t.Fatalf("accounts = %+v", payload.Accounts)
+	}
+	gotUsage := payload.Accounts[0].Usage
+	if gotUsage.FiveHour == nil || gotUsage.FiveHour.Group != "Gemini Models" {
+		t.Errorf("five_hour = %+v", gotUsage.FiveHour)
+	}
+	if gotUsage.Weekly == nil || gotUsage.Weekly.Group != "Claude and GPT models" {
+		t.Errorf("weekly = %+v", gotUsage.Weekly)
+	}
+
+	// When 5H is unconstrained (100%) on another group, keep showing the limiting weekly group.
+	unconstrainedFive := usage.Snapshot{
+		Plan:      "Ultra",
+		FiveHour:  &usage.Window{RemainingPercent: 100, Group: "Claude and GPT models"},
+		Weekly:    &usage.Window{RemainingPercent: 58, ResetsAt: &weeklyReset, Group: "Gemini Models"},
+		UpdatedAt: testNow,
+	}
+	app, out, errOut = env.app("")
+	app.Width = 120
+	app.Usage = &testUsageProvider{snapshot: unconstrainedFive}
+	if code := app.Run([]string{"list", "--no-sync"}); code != 0 {
+		t.Fatalf("list exit = %d, stderr = %s", code, errOut)
+	}
+	if !strings.Contains(out.String(), "Gemini Models") || strings.Contains(out.String(), "Mixed (5H/Weekly)") {
+		t.Errorf("expected single limiting group when 5H is 100%%: %q", out.String())
 	}
 }
 
