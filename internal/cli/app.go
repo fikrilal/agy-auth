@@ -61,7 +61,7 @@ func New() (*App, error) {
 	if !isIsolatedCLIOverride() {
 		deskMgr = desktop.NewManager("", "", backupDir)
 	}
-	usageClient := usage.NewClient(Version)
+	usageClient := &usage.Client{}
 	updateURL := defaultUpdateURL
 	if custom := os.Getenv("AGY_AUTH_UPDATE_URL"); custom != "" {
 		updateURL = custom

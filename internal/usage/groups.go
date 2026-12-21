@@ -2,7 +2,6 @@ package usage
 
 import (
 	"context"
-	"net/http"
 	"time"
 
 	"github.com/fikrilal/agy-auth/internal/agy"
@@ -40,52 +39,11 @@ type GroupsProvider interface {
 }
 
 func (c *Client) FetchGroups(ctx context.Context, token *agy.TokenFile) (Groups, error) {
-	if token != nil && token.Unified {
-		return c.fetchNativeGroups(ctx, token)
+	if token == nil || token.Email() == "" || (token.Token.AccessToken == "" && token.Token.RefreshToken == "") {
+		return Groups{}, ErrMissingAuth
 	}
-	accessToken, err := c.accessToken(ctx, token)
-	if err != nil {
-		return Groups{}, err
+	if ctx.Err() != nil {
+		return Groups{}, ErrTimeout
 	}
-	project, _, err := c.loadCodeAssist(ctx, accessToken, token)
-	if err != nil {
-		return Groups{}, err
-	}
-	var summary quotaSummaryResponse
-	status, err := c.post(ctx, "retrieveUserQuotaSummary", quotaSummaryRequest{Project: project}, accessToken, &summary)
-	if err != nil {
-		return Groups{}, err
-	}
-	if status < http.StatusOK || status > 299 {
-		return Groups{}, statusError(status)
-	}
-
-	return groupsFromSummary(summary, c.now().UTC()), nil
-}
-
-func groupsFromSummary(summary quotaSummaryResponse, now time.Time) Groups {
-	groups := Groups{
-		Description: summary.Description,
-		Groups:      []Group{},
-		UpdatedAt:   now,
-	}
-	for _, source := range summary.Groups {
-		group := Group{Name: source.DisplayName, Description: source.Description, Buckets: []GroupBucket{}}
-		for _, bucket := range source.Buckets {
-			if bucket.RemainingFraction == nil {
-				continue
-			}
-			group.Buckets = append(group.Buckets, GroupBucket{
-				ID:                bucket.BucketID,
-				Name:              bucket.DisplayName,
-				Description:       bucket.Description,
-				Window:            bucket.Window,
-				RemainingFraction: *bucket.RemainingFraction,
-				RemainingPercent:  percent(*bucket.RemainingFraction),
-				ResetTime:         bucket.ResetTime,
-			})
-		}
-		groups.Groups = append(groups.Groups, group)
-	}
-	return groups
+	return c.fetchNativeGroups(ctx, token)
 }

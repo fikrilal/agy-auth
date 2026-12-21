@@ -201,10 +201,9 @@ var commandSpecs = []CommandSpec{
 			"agy-auth usage [<query>]",
 			"agy-auth usage --all",
 		},
-		Description: "Show the same quota groups as `agy /usage`: Gemini Models, Claude and GPT\n" +
-			"models, and any tier-specific group such as Ultra. Each group shows its 5-hour\n" +
-			"and weekly remaining percentage plus reset times. --all compares every stored\n" +
-			"account; a query selects one account.",
+		Description: "Read quota groups with `agy usage --json` (agy v1.5.22 or later).\n" +
+			"Each group shows its 5-hour and weekly remaining percentages and reset times.\n" +
+			"Use --all to compare stored accounts or a query to select one account.",
 		Options:  []OptionSpec{{Flag: "--all", Description: "Show every stored account"}},
 		Examples: []string{"agy-auth usage", "agy-auth usage work", "agy-auth usage --all", "agy-auth usage --json"},
 	},

@@ -1,7 +1,6 @@
 package usage
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -67,7 +66,22 @@ func TestNativeOutputLimit(t *testing.T) {
 	}
 }
 
-func TestUnifiedQuotaUsesIsolatedNativeCLI(t *testing.T) {
+func TestQuotaUsesIsolatedNativeCLI(t *testing.T) {
+	for _, tc := range []struct {
+		name, credential, plan string
+	}{
+		{"unified", `{"unified":true,"id_token_email":"example@example.com","token":{"refresh_token":"fixture"},"tier_display_name":"Google AI Pro","preserve_this":true}`, "Pro"},
+		{"legacy", `{"auth_method":"consumer","id_token_email":"example@example.com","token":{"access_token":"fixture","expiry":"2099-01-01T00:00:00Z"},"user_tier":"free-tier","preserve_this":true}`, "Free"},
+		{"expired", `{"auth_method":"consumer","id_token_email":"example@example.com","token":{"access_token":"fixture","expiry":"2000-01-01T00:00:00Z","refresh_token":"fixture"},"preserve_this":true}`, ""},
+		{"gcp", `{"auth_method":"gcp","id_token_email":"example@example.com","project_id":"fixture-project","region":"eu","token":{"refresh_token":"fixture"},"preserve_this":true}`, "PayGo"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testIsolatedNativeCLI(t, tc.credential, tc.plan)
+		})
+	}
+}
+
+func testIsolatedNativeCLI(t *testing.T, credentialJSON, plan string) {
 	if runtime.GOOS == "windows" {
 		t.Skip("native CLI test stub is a POSIX script")
 	}
@@ -86,12 +100,23 @@ test -z "${ANTIGRAVITY_PROJECT_ID:-}"
 test -z "${AGY_AUTH_UNIFIED:-}"
 credential="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
 test -f "$credential"
-grep -q 'preserve_this' "$credential"
+cmp -s "$credential" "$TEST_NATIVE_ORIGINAL"
+test "$(ls -ld "$credential" | cut -c1-10)" = "-rw-------"
+settings="$HOME/.gemini/antigravity-cli/settings.json"
+if grep -q 'fixture-project' "$credential"; then
+  grep -q '"project": "fixture-project"' "$settings"
+  grep -q '"location": "eu"' "$settings"
+else
+  test ! -e "$settings"
+fi
+test "$#" = 2
 if [ "$1" = login ]; then
+  test "$2" = --status
   printf 'Signed in as %s (Google OAuth).\n' "$TEST_NATIVE_EMAIL"
   exit 0
 fi
-[ "$1" = usage ] && [ "$2" = --json ]
+test "$1" = usage
+test "$2" = --json
 printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"group-5h","window":"5h","remaining_fraction":0.2}]}]}}}'
 `
 	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
@@ -106,19 +131,28 @@ printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{
 	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("ANTIGRAVITY_PROJECT_ID", "leaked-project")
 	t.Setenv("AGY_AUTH_UNIFIED", "1")
-	token, err := agy.ParseTokenFile([]byte(`{"unified":true,"id_token_email":"example@example.com","token":{"refresh_token":"fixture"},"tier_display_name":"Google AI Pro","preserve_this":true}`))
+	original := filepath.Join(dir, "fixture.json")
+	if err := os.WriteFile(original, []byte(credentialJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_NATIVE_ORIGINAL", original)
+	token, err := agy.ParseTokenFile([]byte(credentialJSON))
 	if err != nil {
 		t.Fatal(err)
 	}
 	client := &Client{Now: func() time.Time { return usageTestNow }}
 	ctx := context.Background()
 	snapshot, err := client.Fetch(ctx, "a", token)
-	if err != nil || snapshot.FiveHour == nil || snapshot.FiveHour.RemainingPercent != 20 || snapshot.Plan != "Pro" {
+	if err != nil || snapshot.FiveHour == nil || snapshot.FiveHour.RemainingPercent != 20 || snapshot.Plan != plan {
 		t.Fatalf("snapshot = %+v, err = %v", snapshot, err)
 	}
 	full, err := client.FetchFull(ctx, "a", token)
-	if err != nil || full.Err != nil || len(full.Groups.Groups) != 1 {
+	if err != nil || len(full.Groups.Groups) != 1 || full.Snapshot.Plan != plan || full.Snapshot.FiveHour == nil || full.Snapshot.FiveHour.RemainingPercent != 20 || !full.Groups.UpdatedAt.Equal(usageTestNow) {
 		t.Fatalf("full = %+v, err = %v", full, err)
+	}
+	groups, err := client.FetchGroups(ctx, token)
+	if err != nil || len(groups.Groups) != 1 || groups.Groups[0].Name != "Gemini Models" || !groups.UpdatedAt.Equal(usageTestNow) {
+		t.Fatalf("groups = %+v, err = %v", groups, err)
 	}
 	t.Setenv("TEST_NATIVE_EMAIL", "wrong@example.com")
 	if groups, err := client.FetchGroups(ctx, token); !errors.Is(err, ErrAuth) || !groups.UpdatedAt.IsZero() {
@@ -249,13 +283,19 @@ func verifyNativeCleanup(t *testing.T, homeLog string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := bytes.Fields(data)
-	if len(lines) != 5 || !bytes.Equal(lines[0], lines[1]) || !bytes.Equal(lines[2], lines[3]) || bytes.Equal(lines[0], lines[2]) || bytes.Equal(lines[2], lines[4]) {
-		t.Fatalf("unexpected usage subprocess calls: %q", lines)
+	homes := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(homes) != 7 {
+		t.Fatalf("expected three status/usage pairs and one failed identity check, got %q", homes)
 	}
-	for _, line := range lines {
-		if _, err := os.Stat(string(line)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("temporary home still exists: %s (%v)", line, err)
+	seen := map[string]bool{}
+	for i := 0; i < len(homes); i += 2 {
+		home := homes[i]
+		if seen[home] || (i+1 < len(homes) && homes[i+1] != home) {
+			t.Fatalf("unexpected usage subprocess homes: %q", homes)
+		}
+		seen[home] = true
+		if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("temporary home still exists: %s (%v)", home, err)
 		}
 	}
 }

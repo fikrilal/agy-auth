@@ -20,11 +20,9 @@ const (
 )
 
 // fetchNativeGroups lets agy handle unified token refresh and quota routing.
+// Legacy credentials follow the same path.
 // Use one private home per lookup rather than switching the live credential.
 func (c *Client) fetchNativeGroups(ctx context.Context, token *agy.TokenFile) (Groups, error) {
-	if token.Email() == "" {
-		return Groups{}, ErrMissingAuth
-	}
 	binary := strings.TrimSpace(os.Getenv("AGY_AUTH_AGY_PATH"))
 	if binary == "" {
 		binary = "agy"

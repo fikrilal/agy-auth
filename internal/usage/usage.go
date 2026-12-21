@@ -177,87 +177,14 @@ func DefaultUserAgent(version string) string {
 	return fmt.Sprintf("antigravity/cli/1.4.5 (%s; os_type=%s; arch=%s; auth_method=consumer)", client, runtime.GOOS, runtime.GOARCH)
 }
 
-func (c *Client) Fetch(ctx context.Context, _ string, token *agy.TokenFile) (Snapshot, error) {
-	if token != nil && token.Unified {
-		groups, err := c.fetchNativeGroups(ctx, token)
-		return nativeSnapshot(groups, token), err
-	}
-	accessToken, err := c.accessToken(ctx, token)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	project, assist, err := c.loadCodeAssist(ctx, accessToken, token)
-	if err != nil {
-		return Snapshot{}, err
-	}
-
-	snapshot := Snapshot{Plan: planLabelForToken(assist, token), UpdatedAt: c.now().UTC()}
-	var summary quotaSummaryResponse
-	status, err := c.post(ctx, "retrieveUserQuotaSummary", quotaSummaryRequest{Project: project}, accessToken, &summary)
-	if err != nil {
-		return snapshot, err
-	}
-	if status < http.StatusOK || status > 299 {
-		return snapshot, statusError(status)
-	}
-	applySummary(&snapshot, summary)
-	return snapshot, nil
+func (c *Client) Fetch(ctx context.Context, key string, token *agy.TokenFile) (Snapshot, error) {
+	full, err := c.FetchFull(ctx, key, token)
+	return full.Snapshot, err
 }
 
 func (c *Client) FetchFull(ctx context.Context, _ string, token *agy.TokenFile) (Full, error) {
-	if token != nil && token.Unified {
-		groups, err := c.fetchNativeGroups(ctx, token)
-		if err != nil {
-			return Full{Snapshot: nativeSnapshot(Groups{}, token)}, err
-		}
-		return Full{Snapshot: nativeSnapshot(groups, token), Groups: groups}, nil
-	}
-	accessToken, err := c.accessToken(ctx, token)
-	if err != nil {
-		return Full{}, err
-	}
-	project, assist, err := c.loadCodeAssist(ctx, accessToken, token)
-	if err != nil {
-		return Full{}, err
-	}
-
-	now := c.now().UTC()
-	plan := planLabelForToken(assist, token)
-	full := Full{
-		Snapshot: Snapshot{Plan: plan, UpdatedAt: now},
-		Detail:   Detail{Plan: plan, Buckets: []Model{}, UpdatedAt: now},
-		Groups:   Groups{Groups: []Group{}, UpdatedAt: now},
-	}
-	var summary quotaSummaryResponse
-	status, err := c.post(ctx, "retrieveUserQuotaSummary", quotaSummaryRequest{Project: project}, accessToken, &summary)
-	switch {
-	case err != nil:
-		full.Err = err
-	case status < http.StatusOK || status > 299:
-		full.Err = statusError(status)
-	default:
-		applySummary(&full.Snapshot, summary)
-		full.Groups = groupsFromSummary(summary, now)
-	}
-
-	var quota quotaResponse
-	status, err = c.post(ctx, "retrieveUserQuota", quotaRequest{Project: project}, accessToken, &quota)
-	switch {
-	case err != nil:
-		if full.Err == nil {
-			full.Err = err
-		}
-	case status < http.StatusOK || status > 299:
-		if full.Err == nil {
-			full.Err = statusError(status)
-		}
-	default:
-		full.Detail = detailFromQuota(assist, quota, now)
-		if full.Detail.Plan == "" {
-			full.Detail.Plan = plan
-		}
-	}
-	return full, nil
+	groups, err := c.FetchGroups(ctx, token)
+	return Full{Snapshot: nativeSnapshot(groups, token), Groups: groups}, err
 }
 
 func detailFromQuota(assist codeAssistResponse, quota quotaResponse, now time.Time) Detail {
