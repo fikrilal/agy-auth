@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-21
+
+### Changed
+
+- All quota lookups now use `agy usage --json` in an isolated home, including legacy consumer and GCP accounts. This requires Antigravity CLI v1.5.22 or later and a verifiable account email.
+- Removed direct quota API requests, OAuth refresh for quota checks, the `AGY_AUTH_PROJECT_ID` quota override and the per-model API fallback. Plan labels come from account metadata when available. Live switching and rotation use the CLI's quota groups.
+
+### Fixed
+
+- `rotate` keeps the active account when its quota check fails unless `--force` was requested.
+
 ## [0.5.4] - 2026-12-20
 
 ### Fixed
