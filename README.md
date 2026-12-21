@@ -87,7 +87,9 @@ Global options: `--json` for machine-readable output and `--no-color` to disable
 
 ## Quota and live views
 
-`agy-auth list` shows the current plan and the limiting 5-hour/weekly quota groups, including reset times. `agy-auth list --all` (or `agy-auth usage --all`) shows every group for every stored account:
+Quota checks use [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) for every account and require Antigravity CLI v1.5.22 or later. Set `AGY_AUTH_AGY_PATH` to a trusted executable if `agy` is outside your `PATH`. Use `agy-auth list --no-usage` to skip quota checks.
+
+`agy-auth list` shows the plan when available and the limiting 5-hour/weekly quota groups, including reset times. `agy-auth list --all` (or `agy-auth usage --all`) shows every group for every stored account:
 
 ![Quota Groups Comparison](assets/demo-usage.png)
 

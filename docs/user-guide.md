@@ -26,7 +26,7 @@ Before replacing or deleting the live credential, `agy-auth` snapshots the curre
 
 `switch` writes the selected snapshot to both the OS keyring and the file fallback, then updates the registry. It also writes that account's CLI installation id to `~/.gemini/antigravity-cli/installation_id`. The account that is signed in keeps the id already on disk. Each later account gets its own. `add --target=desktop` does not change that file. `login` and `import --activate` save the signed-in account first when it is not stored yet, so its id is not given to the new account. By default, `switch` also swaps the Antigravity Desktop profile in `~/.config/Antigravity/` (`--target=all`). That swap restores the account's `.updaterId` in the Desktop user-data directory. The account already using Desktop keeps the id on disk. Each other account gets its own the first time a desktop switch selects it. `--target=cli` does not change `.updaterId`. Pass `--target=cli` or `--target=desktop` to restrict switching to one environment. Use `--relaunch` to gracefully restart running Desktop processes during switch. `agy` refreshes expired access tokens itself with the stored refresh token. Restart `agy` and Antigravity Desktop after switching; a running session keeps the old credential and install id.
 
-`rotate` inspects 5-hour quota across all stored accounts and automatically switches to the healthiest candidate with remaining quota when the active account is exhausted. If the active account is healthy, it reports the remaining quota and exits 0; pass `--force` to rotate unconditionally. It supports `--target=all|cli|desktop`, `--relaunch`, and `--close-desktop`.
+`rotate` inspects 5-hour and weekly quota across all stored accounts and automatically switches to the healthiest candidate with remaining quota when the active account is exhausted. If the active account is healthy, it reports the remaining quota and exits 0. If its quota cannot be verified, it reports `quota_error` and keeps that account active. Passing `--force` overrides the active account check. Candidates still need fresh available quota. It supports `--target=all|cli|desktop`, `--relaunch`, and `--close-desktop`.
 
 `export` decrypts selected snapshots and writes plaintext credential JSON to the destination. Treat exported files as secrets and delete them after use.
 
@@ -40,15 +40,15 @@ Account tables show `PLAN`, `5H`, `WEEKLY`, `GROUP`, `5H RESET`, and `WEEKLY RES
 
 ## Quota and live views
 
-`list` fetches the current plan and grouped quota summary from the Antigravity Code Assist backend. The quota source uses the project ID cached by `agy`, an `antigravity/cli` User-Agent, and the account's access token; expired access tokens are refreshed in memory through the same OAuth client used by `login`. Results are cached for 60 seconds (or the live interval while a live view is running). Quota failures are non-fatal: the table shows `-` (or cached values marked `*`) and JSON rows carry `usage_error`. Use `list --no-usage` to skip the lookup, or `list --all` to show all quota groups across all accounts.
+Every account uses [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) for quota checks. Install Antigravity CLI v1.5.22 or later and set `AGY_AUTH_AGY_PATH` if `agy` is outside your `PATH`. Each check uses a private temporary home with a copy of the account credential and its GCP settings, if applicable. `agy-auth` verifies the email reported by `agy login --status` before requesting quota. It removes the temporary home when the check finishes. The CLI handles any token refresh.
 
-For a unified OAuth credential, quota lookups use `agy usage --json` instead of the legacy API. Set `AGY_AUTH_AGY_PATH` if the CLI is not on `PATH`. Each lookup runs in a private temporary home, checks the account identity, and removes the temporary files when finished; it does not switch your live account.
+`list` shows the lowest remaining percentage for each window across groups. Plan labels come from the credential's tier information when available. The in-memory cache lasts 60 seconds by default or one refresh interval in a live view. A failed quota check leaves the account visible with unavailable values or cached values marked `*`. JSON rows carry `usage_error`. Use `list --no-usage` to skip the lookup or `list --all` to show every group.
 
 `agy-auth usage` shows the same grouped quota data as `agy /usage`: `Gemini Models`, `Claude and GPT models`, and any tier-specific group such as Ultra. Each group row has its 5-hour and weekly remaining percentages and reset times. `usage --all` compares every stored account, with a blank line between account blocks; a query selects one account.
 
 `list --live`, `switch --live`, and `remove --live` open an interactive view with a 1 Hz repaint and a configurable 5–3600 second refresh (default 60). Arrow/SS3/CSI-u keys, `j`/`k`, PgUp/PgDn, Home/End, and `0-9` row jumps are supported; lone Esc is distinguished from escape sequences. The frame repaints incrementally and reflows on terminal resize.
 
-`switch --live` switches on Enter and stays open; `remove --live` uses Space to check rows and Enter to remove them. `switch --live` also auto-switches when any fresh named quota group is at 0%, choosing the healthy stored account with the earliest reset. If group data is unavailable, it falls back to the shared summary and model detail. `--live` requires a terminal and cannot be combined with `--json`.
+`switch --live` switches on Enter and stays open; `remove --live` uses Space to check rows and Enter to remove them. `switch --live` also auto-switches when any fresh named quota group is at 0%, choosing the healthy stored account with the earliest reset. Only fresh quota data can trigger an automatic switch. `--live` requires a terminal and cannot be combined with `--json`.
 
 ## OAuth login
 
@@ -139,7 +139,7 @@ Usage and operation errors use the same envelope:
 }
 ```
 
-`command` is always the canonical command name, even when an alias is used. `plan` and `usage` are omitted when quota data is unavailable. `usage_error` carries a short stable code (`missing_auth`, `auth`, `forbidden`, `unsupported`, `unavailable`, `timeout`, `network`, `invalid_response`, `refresh_failed`, or `http_<status>`); `usage.stale: true` marks cached values retained after a failed refresh. Each `five_hour`/`weekly` window may include a `group` field naming the quota group that supplied the limiting value.
+`command` is always the canonical command name, even when an alias is used. `plan` and `usage` are independently omitted when unavailable. `usage_error` carries a short code (`missing_auth`, `auth`, `unavailable`, `timeout` or `invalid_response`). `usage.stale: true` marks cached values retained after a failed refresh. Each `five_hour`/`weekly` window may include a `group` field naming the quota group that supplied the limiting value.
 
 `usage --json` returns `account`, `email`, `updated_at`, and a `groups` array. Each group has a `name`, `description`, and `buckets`; each bucket has `id`, `name`, `window` (`5h`/`weekly`), `remaining_fraction`, `remaining_percent`, and `reset_time`. `usage --all --json` returns an `accounts` array with the same group data plus `usage_error`. `config live --json` returns `live_interval_seconds`.
 
@@ -165,22 +165,20 @@ Usage errors print `error:`, the command's `Usage:` block, and a `hint:` on stde
 | `AGY_AUTH_UNIFIED` | Set to `1` to force the `antigravity-unified` keyring account or `0` to force `antigravity` without probing |
 | `AGY_AUTH_STORAGE=file` | Disable keyring access and use only the file backend |
 | `AGY_AUTH_AGY_TOKEN_FILE` | Override the agy fallback token path |
-| `AGY_AUTH_AGY_PATH` | Override the `agy` executable path used for OAuth client discovery, `login --via-agy`, and unified quota lookups |
+| `AGY_AUTH_AGY_PATH` | Override the `agy` executable path used for OAuth client discovery, `login --via-agy`, and all quota lookups |
 | `AGY_AUTH_DESKTOP_TOKEN_FILE` | Override the Desktop standalone fallback token path (`~/.gemini/jetski-standalone-oauth-token`) |
 | `AGY_DESKTOP_HOME` | Override the Antigravity Desktop user-data directory |
 | `AGY_DESKTOP_DATA_DIR` | Override the Antigravity Desktop `language_server` data directory (`~/.gemini/antigravity`) |
 | `AGY_DESKTOP_BIN` | Override the Antigravity Desktop executable path |
 | `AGY_AUTH_CLIENT_ID` | Override the OAuth client ID |
 | `AGY_AUTH_CLIENT_SECRET` | Override the OAuth client secret |
-| `AGY_AUTH_PROJECT_ID` | Override the Code Assist project ID used for quota lookups |
 | `AGY_AUTH_NO_UPDATE_CHECK=1` | Disable automatic update checks |
 
 ## Limitations
 
 - **Restart agy after switching.** Existing sessions do not pick up the new credential.
 - `agy-auth` is unofficial and can break when Antigravity changes its credential format or OAuth client.
-- Plan and quota display depend on undocumented Code Assist endpoints. If an endpoint or project context changes, the command reports a stable quota error or unavailable row instead of failing the account list; `--no-usage` skips the lookup.
-- Per-model IDs are provider-specific and may change when Antigravity updates its catalog.
+- Quota requires a credential with an email that matches `agy login --status`. If verification fails, check the signed-in account and save a fresh snapshot. Gemini API key sessions do not support `agy usage`.
 - The direct OAuth flow supports personal Google accounts (`auth_method: consumer`) and Google Cloud project Pay As You Go accounts (`auth_method: gcp` with `--gcp --project <id> --region <global|us|eu>`). For advanced Workforce Identity Federation (SSO) flows, sign in with `agy` first and use `agy-auth add`.
 - Account snapshots and active-credential backups are encrypted with a local key file, not with your OS login keyring. Protect `encryption.key` and back it up separately; losing it makes the snapshots unrecoverable.
 - Exported credential files are intentionally plaintext. Delete them after use.

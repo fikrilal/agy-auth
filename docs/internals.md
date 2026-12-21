@@ -148,40 +148,22 @@ The account table uses `#`, `ACCOUNT`, and, when at least one row has plan or qu
 
 ## Usage and quota
 
-`internal/usage` reads plan and shared quota from the Code Assist backend:
+All quota providers use [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) (Antigravity CLI v1.5.22 or later). `Client.FetchGroups` implements the common path for legacy, unified and GCP credentials. `FetchFull` derives the summary from those groups in the same lookup. `Fetch` returns just the summary. The quota package has no HTTP client, OAuth refresh path or fallback endpoint.
 
-- `POST https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist`
-- `POST https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary`
+1. Use the live credential for the matched active row and a stored snapshot for other accounts. Reject credentials without a verifiable email.
+2. Resolve `AGY_AUTH_AGY_PATH` or `agy` on `PATH`. Create a private temporary home (`agy-auth-quota-*`). Use file-only `agy.Storage` to atomically write the original credential at mode `0600` and synchronize GCP project and region in `settings.json`.
+3. Run `agy login --status` and compare the reported email with the target. Only a match permits `agy usage --json`. Both commands run in the temporary home with isolated home, XDG and D-Bus settings, automatic updates disabled and color off. Each has a 20-second timeout bounded by the caller's deadline. The CLI handles token refresh. Cleanup removes the temporary home, including any refreshed credentials, on return or cancellation.
+4. Parse successful `usage` output from `command.data.groups`. Identify 5-hour and weekly buckets by window or ID. A missing fraction is unknown. A zero fraction is exhausted. Each summary window shows the lowest remaining percentage across groups, breaking ties by earliest reset. Plan labels use `user_tier` and `tier_display_name` when available. GCP accounts with a project show `PayGo` when their tier is missing or Free.
 
-Both requests send the account access token and a project ID. The summary response supplies named groups such as `Gemini Models` and `Claude and GPT models`, each with `5h` and `weekly` buckets. `list` collapses the groups to the lowest remaining fraction for each window; `agy-auth usage` renders the groups individually, matching `agy /usage`.
+`agy-auth usage` displays groups for the live, active stored or selected account. `usage --all` and `list --all` compare all stored accounts with up to three workers and a 60-second overall budget. `list` uses up to four workers and a 30-second budget. Failed lookups leave the account visible and report `usage_error`. `list --no-usage` skips the provider.
 
-The backend expects the CLI User-Agent family. `antigravity/cli/<version>` returns all quota groups; a generic `antigravity/agy-auth/...` client receives only the Claude/GPT group. `usage.DefaultUserAgent` therefore uses `antigravity/cli/1.4.5 (agy-auth/<version>; os_type=<goos>; arch=<goarch>; auth_method=consumer)`.
-
-Project lookup order:
-
-1. `AGY_AUTH_PROJECT_ID`
-2. `ANTIGRAVITY_PROJECT_ID`
-3. `GEMINI_DEFAULT_PROJECT`
-4. `~/.gemini/antigravity-cli/cache/default_project_id.txt`
-5. `default-cli-project`
-
-When `loadCodeAssist` returns a non-empty `cloudaicompanionProject` (such as `aicode-consumers` for Free-tier consumer accounts), `internal/usage` uses that resolved project ID for subsequent `retrieveUserQuotaSummary` and `retrieveUserQuota` requests.
-
-Plan labels use `paidTier` first, then `currentTier`: `free-tier` → Free, `standard-tier` → Standard, `g1-pro-tier` → Pro, `g1-ultra-tier` → Ultra; unknown IDs fall back to the tier name.
-
-If the access token is expired, `internal/usage` refreshes it through `internal/oauth` using the refresh token and the runtime-discovered Antigravity client. The refreshed token is used in memory only; snapshots are not rewritten. The provider caches successful snapshots for 60 seconds by default, or the configured live interval while a live view is running. On a later failure, the cached value is returned with `stale: true` and a short `usage_error` code.
-
-`list` enriches rows concurrently with a bounded worker count and a 30-second overall budget. A quota failure never fails the command. `list --no-usage` skips the provider entirely.
-
-`agy-auth usage` renders the grouped summary for the live account, the active stored account, or one query-selected snapshot. Each group has a name, description, and `5h`/`weekly` buckets with remaining fraction and reset time; JSON returns the account/email, updated time, and groups. `usage --all` compares the same group rows for every stored account. Ultra/tier-specific groups are displayed automatically when the backend returns them. The per-model `retrieveUserQuota` endpoint is still used by the live auto-switch path, not by the `usage` display.
-
-For unified OAuth credentials (`unified: true`), `internal/usage` delegates refresh and quota lookup to the installed `agy` binary (`AGY_AUTH_AGY_PATH` or `agy` on `PATH`) rather than calling the legacy Code Assist endpoints directly. Each lookup runs `agy login --status` (verifying that the reported email matches the target account) and `agy usage --json` in a private temporary home directory (`agy-auth-quota-*`) with the raw credential written at mode `0600`, synchronized `settings.json`, isolated `HOME`/`XDG_*`/`DBUS_SESSION_BUS_ADDRESS` environment variables, `AGY_CLI_DISABLE_AUTO_UPDATE=1`, `NO_COLOR=1`, and bounded command timeouts. The temporary directory is deleted on exit or cancellation. Plan labels fall back to `user_tier` / `tier_display_name` (or `PayGo` for GCP Pay As You Go tokens when no non-Free tier is set). `list`, `usage`, `usage --all`, `--live`, and `rotate` prefer the live credential for the matched active row so freshly refreshed or unified live tokens are reflected immediately.
+Summary and full-result caches retain successful lookups for 60 seconds by default or the configured live interval. On a failed refresh, the cache marks retained values as stale. Only fresh data can trigger automatic switching.
 
 ## Quota rotation
 
 `agy-auth rotate` provides non-interactive, automated switching based on real-time quota data:
 1. Queries quota across all stored accounts using the usage provider.
-2. Evaluates the active account: if healthy and `--force` is not passed, it reports the current account's remaining quota and exits 0.
+2. Keeps a healthy account active and stops with `quota_error` if the active quota check fails, unless `--force` is set.
 3. If the active account is exhausted (or `--force` is given), it selects the healthiest stored candidate with available quota (`quotaAvailable`), prioritizing accounts with earlier reset times and higher remaining quota.
 4. Executes the switch via shared `switchAccount` logic, updating CLI and/or Antigravity Desktop credentials according to `--target` and handling graceful desktop restart when `--relaunch` is specified.
 
@@ -189,7 +171,7 @@ For unified OAuth credentials (`unified: true`), `internal/usage` delegates refr
 
 `list --live`, `switch --live`, and `remove --live` use a raw-mode, alternate-screen controller. It repaints at 1 Hz, refreshes the live credential and registry on the configured 5–3600 second cadence in the background, and uses a generation counter so an in-flight refresh cannot overwrite a newer switch/remove action.
 
-Input goes through a shared key decoder (`internal/cli/keys.go`): plain runes, control keys, arrows/SS3, CSI sequences with modifiers, CSI-u functional keys, PgUp/PgDn, Home/End, and a 50 ms lone-Esc timeout. Digits select rows by their global `01`-style number, with an 800 ms type-ahead window. Unknown CSI/mouse sequences are ignored instead of canceling the view. The frame is built to a line buffer and painted incrementally with absolute cursor writes, clearing stale tails; it reflows when the terminal size changes. The first frame is built from local credential/registry data, then an asynchronous refresh adds quota data without blocking keys. The viewport keeps the selected row visible, pages with PgUp/PgDn, and preserves selection by account ID across refreshes. `switch --live` switches on Enter and stays open; `remove --live` toggles checkboxes with Space and removes checked accounts on Enter. `switch --live` also auto-switches once per session when any fresh named quota group is at 0% on a 5-hour or weekly bucket; it chooses a healthy stored account with the earliest reset. The shared summary and per-model detail are fallbacks only when group data is missing or stale. Stale data is never used for auto-switch. The status line reports the live source (`keyring`/`file`), the next refresh, and a quota-error count; the action line reports the last switch/remove result. The refresh cadence comes from `config.live_interval_seconds` (5–3600 seconds, default 60) and is also applied to the usage cache TTL. `--live` requires a terminal and is rejected with `--json`.
+Input goes through a shared key decoder (`internal/cli/keys.go`): plain runes, control keys, arrows/SS3, CSI sequences with modifiers, CSI-u functional keys, PgUp/PgDn, Home/End, and a 50 ms lone-Esc timeout. Digits select rows by their global `01`-style number, with an 800 ms type-ahead window. Unknown CSI/mouse sequences are ignored instead of canceling the view. The frame is built to a line buffer and painted incrementally with absolute cursor writes, clearing stale tails; it reflows when the terminal size changes. The first frame is built from local credential/registry data, then an asynchronous refresh adds quota data without blocking keys. The viewport keeps the selected row visible, pages with PgUp/PgDn, and preserves selection by account ID across refreshes. `switch --live` switches on Enter and stays open; `remove --live` toggles checkboxes with Space and removes checked accounts on Enter. `switch --live` also auto-switches once per session when any fresh named quota group is at 0% on a 5-hour or weekly bucket; it chooses a healthy stored account with the earliest reset. A fresh summary can supply the same limits when group data is unavailable. Stale data is never used for auto-switch. The status line reports the live source (`keyring`/`file`), the next refresh, and a quota-error count; the action line reports the last switch/remove result. The refresh cadence comes from `config.live_interval_seconds` (5–3600 seconds, default 60) and is also applied to the usage cache TTL. `--live` requires a terminal and is rejected with `--json`.
 
 ## Update checks
 
@@ -265,7 +247,7 @@ The callback page displays the authorization code in a copyable box. It removes 
 
 The token exchange sends `client_id`, `client_secret`, `code`, `code_verifier`, `grant_type=authorization_code`, and `redirect_uri`.
 
-`oauth.Refresh` uses the same client with `grant_type=refresh_token` and preserves the stored refresh token when Google does not return a replacement. Usage lookups use it for expired access tokens; the refreshed token is not written back to the snapshot.
+`oauth.Refresh` uses the same client with `grant_type=refresh_token` and preserves the stored refresh token when Google does not return a replacement. Quota checks delegate refresh to the installed CLI.
 
 If Google does not return a new refresh token during a re-login, `agy-auth` reuses the refresh token from the existing snapshot with the same subject.
 

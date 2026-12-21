@@ -12,7 +12,7 @@ internal/cli/          commands, rendering, picker, App IO
 internal/agy/          credential JSON, keyring/file backend
 internal/registry/     account snapshots, metadata, queries
 internal/oauth/        PKCE login, token refresh, client discovery
-internal/usage/        plan/quota provider, full/model fetch, TTL caches
+internal/usage/        isolated agy quota lookups, grouped summaries, TTL caches
 internal/desktop/      Antigravity desktop profile discovery, snapshots, relaunch
 internal/backup/       timestamped credential/registry backups
 
@@ -29,7 +29,7 @@ cmd/agy-auth -> internal/cli -> internal/{agy,registry,oauth,usage,backup,deskto
 internal/registry -> internal/{agy,backup}
 internal/desktop  -> internal/backup
 internal/oauth    -> internal/agy
-internal/usage    -> internal/{agy,oauth}
+internal/usage    -> internal/agy
 internal/agy      -> internal/backup + standard library + go-keyring
 internal/backup   -> standard library
 internal/harness  -> internal/{agy,registry,desktop} (dev tool only)
@@ -64,7 +64,7 @@ See [Internals](../internals.md) for the full document shapes, registry schema, 
 
 `internal/cli/app.go` owns command dispatch, global flags, and the `App` writers. `cmd/agy-auth/main.go` only wires standard streams and exits. Library packages return errors; only `App` renders user-facing output.
 
-The picker and rendering live in `internal/cli/picker.go`, `table.go`, `render.go`, and `util.go`. `usage.go` enriches rows from `internal/usage` with bounded concurrency; `cmd_usage.go` exposes the single-account and `--all` per-model views; `cmd_config.go` owns the live interval setting. `live.go` owns the raw-mode live views, refresh/generation state, quota-aware auto-switch, and switch/remove actions. Account rows are ordered by `registry.SortAccounts` during load (active first, then email), and both list and picker share the same 1-based numbers. The width-aware table truncates the flex column and drops lower-priority columns; keep future TUI work on the same row model and selection by account ID.
+The picker and rendering live in `internal/cli/picker.go`, `table.go`, `render.go`, and `util.go`. `usage.go` enriches rows from `internal/usage` with bounded concurrency; `cmd_usage.go` exposes the single-account and `--all` quota group views; `cmd_config.go` owns the live interval setting. `live.go` owns the raw-mode live views, refresh/generation state, quota-aware auto-switch, and switch/remove actions. Account rows are ordered by `registry.SortAccounts` during load (active first, then email), and both list and picker share the same 1-based numbers. The width-aware table truncates the flex column and drops lower-priority columns; keep future TUI work on the same row model and selection by account ID.
 
 ## Packaging
 

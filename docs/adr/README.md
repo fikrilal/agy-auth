@@ -29,6 +29,7 @@ Use the next number. Statuses: `Proposed`, `Accepted`, `Superseded`, `Deprecated
 | [0004](0004-per-account-desktop-updater-id.md) | Accepted | Keep a Desktop updater id per account and restore it on desktop switch |
 | [0005](0005-gcp-paygo-accounts.md) | Accepted | Support Google Cloud Project (Pay As You Go) accounts alongside consumer accounts |
 | [0006](0006-macos-keyring-selection.md) | Accepted | Detect the unified macOS Keychain item with an explicit override |
+| [0007](0007-cli-quota.md) | Accepted | Use the Antigravity CLI for quota lookups on every account |
 
 ## Template
 
