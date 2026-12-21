@@ -4,8 +4,6 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
-## [1.6.1] - 2026-12-21
-
 ### Changed
 
 - All quota lookups now use `agy usage --json` in an isolated home, including legacy consumer and GCP accounts. This requires Antigravity CLI v1.5.22 or later and a verifiable account email.
