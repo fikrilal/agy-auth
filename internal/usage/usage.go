@@ -58,53 +58,9 @@ type Provider interface {
 	Fetch(ctx context.Context, key string, token *agy.TokenFile) (Snapshot, error)
 }
 
-type Model struct {
-	ModelID          string     `json:"model_id"`
-	RemainingPercent int        `json:"remaining_percent"`
-	ResetsAt         *time.Time `json:"resets_at,omitempty"`
-	TokenType        string     `json:"token_type,omitempty"`
-}
-
-type Detail struct {
-	Plan      string    `json:"-"`
-	Buckets   []Model   `json:"buckets"`
-	UpdatedAt time.Time `json:"updated_at"`
-	Stale     bool      `json:"stale,omitempty"`
-}
-
-func (d Detail) Lowest() *Model {
-	if len(d.Buckets) == 0 {
-		return nil
-	}
-	best := 0
-	for i := 1; i < len(d.Buckets); i++ {
-		if d.Buckets[i].RemainingPercent < d.Buckets[best].RemainingPercent {
-			best = i
-			continue
-		}
-		if d.Buckets[i].RemainingPercent == d.Buckets[best].RemainingPercent && d.Buckets[i].ResetsAt != nil {
-			if d.Buckets[best].ResetsAt == nil || d.Buckets[i].ResetsAt.Before(*d.Buckets[best].ResetsAt) {
-				best = i
-			}
-		}
-	}
-	return &d.Buckets[best]
-}
-
-func (d Detail) Exhausted() bool {
-	for _, bucket := range d.Buckets {
-		if bucket.RemainingPercent <= 0 {
-			return true
-		}
-	}
-	return false
-}
-
 type Full struct {
 	Snapshot Snapshot
-	Detail   Detail
 	Groups   Groups
-	Err      error
 }
 
 type FullProvider interface {
@@ -260,14 +216,10 @@ func (c *FullCache) FetchFull(ctx context.Context, key string, token *agy.TokenF
 	if err != nil {
 		if found {
 			entry.Full.Snapshot.Stale = true
-			entry.Full.Detail.Stale = true
 			entry.Full.Groups.Stale = true
 			return entry.Full, err
 		}
 		return full, err
-	}
-	if full.Err != nil {
-		return full, nil
 	}
 	c.mu.Lock()
 	if c.entries == nil {

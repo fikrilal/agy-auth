@@ -2380,25 +2380,16 @@ func TestAutoSwitchCandidate(t *testing.T) {
 	}
 }
 
-func TestAutoSwitchCandidateUsesModelDetail(t *testing.T) {
-	reset := testNow.Add(time.Hour)
-	active := accountRow{
-		ID:     "acct_active",
-		Active: true,
-		Usage:  &usage.Snapshot{FiveHour: &usage.Window{RemainingPercent: 100}, Weekly: &usage.Window{RemainingPercent: 100}},
-		detail: &usage.Detail{Buckets: []usage.Model{{ModelID: "gemini-2.5-pro", RemainingPercent: 0, ResetsAt: &reset}}},
-	}
-	candidate := accountRow{
-		ID:     "acct_candidate",
-		Usage:  &usage.Snapshot{FiveHour: &usage.Window{RemainingPercent: 100}, Weekly: &usage.Window{RemainingPercent: 100}},
-		detail: &usage.Detail{Buckets: []usage.Model{{ModelID: "gemini-2.5-pro", RemainingPercent: 90, ResetsAt: &reset}}},
-	}
-	if got := autoSwitchCandidate([]accountRow{active, candidate}); got == nil || got.ID != "acct_candidate" {
-		t.Errorf("candidate = %+v", got)
-	}
-	active.detail.Stale = true
-	if got := autoSwitchCandidate([]accountRow{active, candidate}); got != nil {
-		t.Errorf("stale detail should be ignored: %+v", got)
+func TestAutoSwitchIgnoresUnavailableQuota(t *testing.T) {
+	active := accountRow{ID: "active", Active: true, Usage: &usage.Snapshot{Weekly: &usage.Window{RemainingPercent: 0}}}
+	for _, candidate := range []accountRow{
+		{ID: "missing", UsageError: "unavailable"},
+		{ID: "plan", Usage: &usage.Snapshot{Plan: "Pro"}},
+		{ID: "stale", groups: &usage.Groups{Stale: true, Groups: []usage.Group{{Buckets: []usage.GroupBucket{{RemainingPercent: 85}}}}}},
+	} {
+		if got := autoSwitchCandidate([]accountRow{active, candidate}); got != nil {
+			t.Errorf("unexpected candidate with unavailable quota: %s", got.ID)
+		}
 	}
 }
 
@@ -2425,11 +2416,10 @@ func TestAutoSwitchCandidatePrefersNamedGroups(t *testing.T) {
 		Active: true,
 		groups: &healthy,
 		Usage:  &usage.Snapshot{FiveHour: &usage.Window{RemainingPercent: 0}},
-		detail: &usage.Detail{Buckets: []usage.Model{{ModelID: "old-detail", RemainingPercent: 0}}},
 	}
 	candidate := accountRow{ID: "acct_candidate", groups: &healthy}
 	if got := autoSwitchCandidate([]accountRow{active, candidate}); got != nil {
-		t.Errorf("named groups should override stale model detail: %+v", got)
+		t.Errorf("named groups should override the summary: %+v", got)
 	}
 
 	active.groups = &exhausted

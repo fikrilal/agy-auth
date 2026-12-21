@@ -204,11 +204,5 @@ func quotaRemaining(row *accountRow) int {
 			return row.Usage.Weekly.RemainingPercent
 		}
 	}
-	if row.detail != nil && !row.detail.Stale {
-		lowest := row.detail.Lowest()
-		if lowest != nil {
-			return lowest.RemainingPercent
-		}
-	}
 	return 0
 }

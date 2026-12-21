@@ -38,14 +38,13 @@ func TestFullCacheTTLAndStaleFallback(t *testing.T) {
 	now := usageTestNow
 	provider := &fakeFullProvider{full: Full{
 		Snapshot: Snapshot{Plan: "Pro", FiveHour: &Window{RemainingPercent: 80}},
-		Detail:   Detail{Buckets: []Model{{ModelID: "gemini-2.5-pro", RemainingPercent: 95}}},
 		Groups:   Groups{Groups: []Group{{Name: "Gemini Models", Buckets: []GroupBucket{{Window: "5h", RemainingPercent: 80}}}}},
 	}}
 	cache := &FullCache{Provider: provider, TTL: time.Minute, Now: func() time.Time { return now }}
 	token := usageTestToken(now.Add(time.Hour))
 
 	first, err := cache.FetchFull(context.Background(), "acct_1", token)
-	if err != nil || first.Detail.Lowest() == nil {
+	if err != nil || len(first.Groups.Groups) != 1 {
 		t.Fatalf("first fetch = %+v, %v", first, err)
 	}
 	now = now.Add(30 * time.Second)
@@ -60,26 +59,8 @@ func TestFullCacheTTLAndStaleFallback(t *testing.T) {
 	if !errors.Is(err, ErrTimeout) {
 		t.Fatalf("stale error = %v", err)
 	}
-	if !stale.Snapshot.Stale || !stale.Detail.Stale || !stale.Groups.Stale || stale.Detail.Lowest() == nil {
+	if !stale.Snapshot.Stale || !stale.Groups.Stale || len(stale.Groups.Groups) != 1 {
 		t.Fatalf("stale full = %+v", stale)
-	}
-}
-
-func TestDetailLowestAndExhausted(t *testing.T) {
-	detail := Detail{Buckets: []Model{
-		{ModelID: "a", RemainingPercent: 100},
-		{ModelID: "b", RemainingPercent: 20},
-		{ModelID: "c", RemainingPercent: 20},
-	}}
-	if lowest := detail.Lowest(); lowest == nil || lowest.ModelID != "b" {
-		t.Errorf("lowest = %+v", lowest)
-	}
-	if detail.Exhausted() {
-		t.Error("detail should not be exhausted")
-	}
-	detail.Buckets[1].RemainingPercent = 0
-	if !detail.Exhausted() {
-		t.Error("detail should be exhausted")
 	}
 }
 

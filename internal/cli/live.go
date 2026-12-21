@@ -428,9 +428,8 @@ func quotaDataFresh(row *accountRow) bool {
 	if row == nil {
 		return false
 	}
-	return groupDataUsable(row) ||
-		(row.Usage != nil && !row.Usage.Stale) ||
-		(row.detail != nil && !row.detail.Stale)
+	return groupDataUsable(row) || (row.Usage != nil && !row.Usage.Stale &&
+		(row.Usage.FiveHour != nil || row.Usage.Weekly != nil))
 }
 
 func quotaExhausted(row *accountRow) bool {
@@ -455,42 +454,11 @@ func quotaExhausted(row *accountRow) bool {
 			return true
 		}
 	}
-	return row.detail != nil && !row.detail.Stale && row.detail.Exhausted()
+	return false
 }
 
 func quotaAvailable(row *accountRow) bool {
-	if row == nil {
-		return false
-	}
-	if groupDataUsable(row) {
-		hasData := false
-		for _, group := range row.groups.Groups {
-			for _, bucket := range group.Buckets {
-				hasData = true
-				if bucket.RemainingPercent <= 0 {
-					return false
-				}
-			}
-		}
-		return hasData
-	}
-	hasData := false
-	if row.Usage != nil && !row.Usage.Stale {
-		hasData = true
-		if row.Usage.FiveHour != nil && row.Usage.FiveHour.RemainingPercent <= 0 {
-			return false
-		}
-		if row.Usage.Weekly != nil && row.Usage.Weekly.RemainingPercent <= 0 {
-			return false
-		}
-	}
-	if row.detail != nil && !row.detail.Stale {
-		hasData = true
-		if row.detail.Exhausted() {
-			return false
-		}
-	}
-	return hasData
+	return quotaDataFresh(row) && !quotaExhausted(row)
 }
 
 func quotaNextReset(row *accountRow) time.Time {
@@ -521,13 +489,6 @@ func quotaNextReset(row *accountRow) time.Time {
 			}
 			if next.IsZero() || window.ResetsAt.Before(next) {
 				next = *window.ResetsAt
-			}
-		}
-	}
-	if row.detail != nil && !row.detail.Stale {
-		if lowest := row.detail.Lowest(); lowest != nil && lowest.ResetsAt != nil {
-			if next.IsZero() || lowest.ResetsAt.Before(next) {
-				next = *lowest.ResetsAt
 			}
 		}
 	}

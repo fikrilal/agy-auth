@@ -64,7 +64,6 @@ type accountRow struct {
 	UsageError string          `json:"usage_error,omitempty"`
 
 	token  *agy.TokenFile
-	detail *usage.Detail
 	groups *usage.Groups
 }
 

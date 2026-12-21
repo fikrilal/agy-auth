@@ -17,7 +17,6 @@ const usageWorkers = 4
 
 type usageRowResult struct {
 	snapshot usage.Snapshot
-	detail   *usage.Detail
 	groups   *usage.Groups
 	err      error
 }
@@ -48,15 +47,7 @@ func (a *App) enrichUsageFullContext(parent context.Context, rows []accountRow) 
 	}
 	return a.enrichRowsContext(parent, rows, func(ctx context.Context, key string, token *agy.TokenFile) usageRowResult {
 		full, err := a.UsageFull.FetchFull(ctx, key, token)
-		rowErr := err
-		if rowErr == nil {
-			rowErr = full.Err
-		}
-		result := usageRowResult{snapshot: full.Snapshot, err: rowErr}
-		if full.Detail.Buckets != nil {
-			detail := full.Detail
-			result.detail = &detail
-		}
+		result := usageRowResult{snapshot: full.Snapshot, err: err}
 		if full.Groups.Groups != nil {
 			groups := full.Groups
 			result.groups = &groups
@@ -116,9 +107,6 @@ func (a *App) enrichRowsContext(parent context.Context, rows []accountRow, fetch
 				if result.snapshot.FiveHour != nil || result.snapshot.Weekly != nil {
 					value := result.snapshot
 					rows[job.index].Usage = &value
-				}
-				if result.detail != nil {
-					rows[job.index].detail = result.detail
 				}
 				if result.groups != nil {
 					rows[job.index].groups = result.groups
