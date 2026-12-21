@@ -78,7 +78,7 @@ There are no `--skip-*` flags. If a check is not relevant, fix the change or upd
 | `keyring-boundary` | all files | `go-keyring` use outside `internal/agy/storage.go` |
 | `atomic-writes` | `internal/{agy,registry}` | `os.WriteFile`, `os.Create`, write-mode `os.OpenFile` outside `writeFileAtomic` |
 | `file-permissions` | `internal/{agy,registry}` | Literal modes other than `0600`/`0700` |
-| `architecture` | all packages | Wrong internal imports; production imports `internal/harness` |
+| `architecture` | all packages | Wrong internal imports, including `internal/oauth` from `internal/usage`, and production imports of `internal/harness` |
 | `no-panic` | `internal/*` non-test | `panic(...)` |
 | `no-os-exit` | non-`cmd` packages | `os.Exit` |
 | `test-isolation` | `_test.go` | `DefaultStore`, `DefaultStorage`, real keyring use |

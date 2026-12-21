@@ -311,7 +311,7 @@ func checkArchitecture(info *fileInfo) []Finding {
 	case info.dir == "internal/oauth":
 		allowed = []string{"internal/agy"}
 	case info.dir == "internal/usage":
-		allowed = []string{"internal/agy", "internal/oauth"}
+		allowed = []string{"internal/agy"}
 	case info.dir == "internal/desktop":
 		allowed = []string{"internal/backup"}
 	case info.dir == "internal/cli":

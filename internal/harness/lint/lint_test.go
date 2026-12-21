@@ -104,6 +104,13 @@ import _ "github.com/fikrilal/agy-auth/internal/cli"
 		t.Errorf("expected architecture, got %v", findings)
 	}
 
+	quota := checkSource(t, "internal/usage/client.go", `package usage
+import _ "github.com/fikrilal/agy-auth/internal/oauth"
+`)
+	if !hasRule(quota, "architecture") {
+		t.Errorf("quota lookups must delegate authentication to agy, got %v", quota)
+	}
+
 	clean := checkSource(t, "internal/cli/x.go", `package cli
 import _ "github.com/fikrilal/agy-auth/internal/agy"
 `)
