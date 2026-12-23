@@ -4,9 +4,11 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-23
+
 ### Changed
 
-- Show longer plan names and explicit location denials. Automatic rotation and live switching skip accounts blocked by location.
+- Show longer plan names (up to 32 columns) and detect explicit Google Antigravity location denials (`LOCATION` / `unsupported_location`). Automatic rotation and live switching fail over away from blocked accounts and skip blocked candidates.
 
 ### Fixed
 
