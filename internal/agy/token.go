@@ -21,7 +21,8 @@ const (
 
 // TokenFile mirrors the JSON document Antigravity CLI stores in the OS keyring
 // (service "gemini", account "antigravity" or "antigravity-unified") and in the
-// file fallback at ~/.gemini/antigravity-cli/antigravity-oauth-token.
+// file fallback at ~/.gemini/antigravity-cli/antigravity-oauth-token (or
+// antigravity-oauth-token-unified for unified sessions).
 type TokenFile struct {
 	Token            Token  `json:"token"`
 	AuthMethod       string `json:"auth_method"`
