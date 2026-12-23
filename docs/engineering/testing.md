@@ -7,7 +7,7 @@ The test strategy is simple: behavior is tested at the lowest layer that proves 
 | Layer | Location | What it proves |
 |---|---|---|
 | Credential parsing | `internal/agy/token_test.go` | JSON shape, JWT claims, expiry, fingerprints |
-| Storage | `internal/agy/storage_test.go` | file backend, permissions, atomic writes, corrupt input |
+| Storage | `internal/agy/storage_test.go`, `internal/agy/env_test.go` | slotted file/mock-keyring transitions, backups, symlink safety, bypass detectors, env isolation, permissions, corrupt input |
 | Registry | `internal/registry/registry_test.go` | upsert, dedupe, aliases, queries, permissions |
 | OAuth | `internal/oauth/oauth_test.go` | PKCE, auth URL, code normalization, token exchange, refresh, discovery |
 | Usage | `internal/usage/usage_test.go` | request shape, project/User-Agent, token refresh, grouped summary, full/detail parsing, cache/stale fallback |
@@ -24,7 +24,7 @@ The test strategy is simple: behavior is tested at the lowest layer that proves 
 - Use `newTestEnv` in `internal/cli` for CLI tests.
 - Never call `registry.DefaultStore()` or `agy.DefaultStorage()` in tests.
 - Never read or write a real account snapshot.
-- The keyring test only runs with `AGY_AUTH_KEYRING_TEST=1` and uses `agy-auth-selftest` / `selftest`, never `gemini` / `antigravity`.
+- The keyring test only runs with `AGY_AUTH_KEYRING_TEST=1` and uses `agy-auth-selftest` / `selftest`, never `gemini` / `antigravity` or `antigravity-unified`.
 
 ## Harness profiles
 

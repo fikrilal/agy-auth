@@ -6,7 +6,7 @@ This page covers behavior beyond the [README](../README.md): storage, quota view
 
 `agy-auth` uses the same credential storage as Antigravity CLI:
 
-- The active credential is written to the OS keyring (service `gemini`) and the file mirror at `~/.gemini/antigravity-cli/antigravity-oauth-token`. On macOS, `agy-auth` prefers `antigravity-unified` if present and otherwise uses `antigravity`. Run `agy-auth path` to see the selected account name. Set `AGY_AUTH_UNIFIED=1` to select the unified slot before it exists, or `AGY_AUTH_UNIFIED=0` if your `agy` still uses the legacy slot.
+- The active credential is written to the OS keyring (service `gemini`) and the matching file mirror (`~/.gemini/antigravity-cli/antigravity-oauth-token` for legacy credentials, or `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` for unified `agy 1.6+` credentials). Across Windows, macOS, and Linux, `agy-auth` follows `agy`'s unified session marker (`~/.gemini/antigravity-unified-session`, or `~/.gemini/antigravity-cli/antigravity-oauth-token-unified-session` in keyring-bypassed environments such as SSH, WSL, containers, or `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`) and updates the marker automatically when switching between unified and legacy accounts. Run `agy-auth path` to see the active slot, token file, session flag, and keyring account. Set `AGY_AUTH_UNIFIED=1` or `0` to override slot selection for both the keyring account and fallback token file.
 - Stored accounts live under `~/.config/agy-auth/`; use `agy-auth path` to print the exact locations.
 
 ```
@@ -164,9 +164,9 @@ Usage errors print `error:`, the command's `Usage:` block, and a `hint:` on stde
 | Variable | Purpose |
 |----------|---------|
 | `AGY_AUTH_HOME` | Override the registry directory |
-| `AGY_AUTH_UNIFIED` | Set to `1` to force the `antigravity-unified` keyring account or `0` to force `antigravity` without probing |
+| `AGY_AUTH_UNIFIED` | Set to `1` to force the unified slot (`antigravity-unified` keyring account and `antigravity-oauth-token-unified` file) or `0` to force the legacy slot (`antigravity` and `antigravity-oauth-token`) |
 | `AGY_AUTH_STORAGE=file` | Disable keyring access and use only the file backend |
-| `AGY_AUTH_AGY_TOKEN_FILE` | Override the agy fallback token path |
+| `AGY_AUTH_AGY_TOKEN_FILE` | Override the agy fallback token path (also derives `<path>-unified` and `<path>-unified-session` and isolates host `~/.gemini`) |
 | `AGY_AUTH_AGY_PATH` | Override the `agy` executable path used for OAuth client discovery, `login --via-agy`, and unified quota lookups |
 | `AGY_AUTH_DESKTOP_TOKEN_FILE` | Override the Desktop standalone fallback token path (`~/.gemini/jetski-standalone-oauth-token`) |
 | `AGY_DESKTOP_HOME` | Override the Antigravity Desktop user-data directory |

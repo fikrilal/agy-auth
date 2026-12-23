@@ -33,8 +33,10 @@
 
 ## Invariants
 
-- agy keyring item: service `gemini`, account `antigravity` (or `antigravity-unified` on macOS when present / `AGY_AUTH_UNIFIED=1`).
-- File fallback: `~/.gemini/antigravity-cli/antigravity-oauth-token`.
+- agy slotted credential store:
+  - Legacy slot: keyring service `gemini`, account `antigravity`; file `~/.gemini/antigravity-cli/antigravity-oauth-token`.
+  - Unified slot: keyring service `gemini`, account `antigravity-unified`; file `~/.gemini/antigravity-cli/antigravity-oauth-token-unified`.
+  - Session marker: `~/.gemini/antigravity-unified-session` (normal mode) or `~/.gemini/antigravity-cli/antigravity-oauth-token-unified-session` (when `agy` bypasses the OS keyring: `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1|true`, non-macOS SSH, WSL, container, Android, headless Linux without D-Bus at `$XDG_RUNTIME_DIR/bus` or `/run/user/<uid>/bus`). Override with `AGY_AUTH_UNIFIED=1|0`.
 - Credential JSON: `token{access_token,token_type,refresh_token,expiry}`, `auth_method`, `id_token`. Preserve unknown fields by writing snapshots raw.
 - Registry: `~/.config/agy-auth/registry.json` plus `accounts/<id>.json`; directories `0700`, files `0600`.
 - Backups: `~/.config/agy-auth/backups/active-<timestamp>.json` and `registry-<timestamp>.json`; `0600` files in a `0700` directory, keep 5 of each.
@@ -58,7 +60,7 @@ make npm-build
 make npm-pack
 ```
 
-Use a temporary `AGY_AUTH_HOME` and `AGY_AUTH_STORAGE=file` for manual CLI testing.
+Use a temporary `AGY_AUTH_HOME`, `AGY_AUTH_STORAGE=file`, and `AGY_AUTH_AGY_TOKEN_FILE` for manual CLI testing.
 
 ## Adding or changing commands
 
@@ -70,7 +72,7 @@ Use a temporary `AGY_AUTH_HOME` and `AGY_AUTH_STORAGE=file` for manual CLI testi
 
 ## Storage changes
 
-`internal/agy/storage.go` is the only place that talks to the keyring/file backend. Keep the current behavior: reads try the keyring first, then the file; writes go to both when available.
+`internal/agy/storage.go` is the only place that talks to the keyring/file backend. Keep the current behavior: reads try the keyring first then the file in normal mode, or the file first then the keyring when `agy` bypasses the OS keyring; writes go to both when available.
 
 ## OAuth changes
 

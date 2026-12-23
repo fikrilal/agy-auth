@@ -1,6 +1,6 @@
 # ADR-0006: Select the Antigravity Keychain account on macOS
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0008](0008-slotted-credential-storage.md)
 - **Date:** 2026-12-16
 - **Related:** [PR #6](https://github.com/fikrilal/agy-auth/pull/6)
 
