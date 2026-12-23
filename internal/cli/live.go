@@ -636,6 +636,10 @@ func (a *App) runLive(mode liveMode, logout bool, switchOpts switchOptions) int 
 			if !ok {
 				return 0
 			}
+			if key.kind == keyEnter && ((mode == liveModeSwitch && state.selectedRow() != nil) || (mode == liveModeRemove && len(state.checkedIDs()) > 0)) {
+				cancelRefresh()
+				state.refreshing = false
+			}
 			quit, refresh := a.handleLiveKey(state, key, mode, logout)
 			if quit {
 				return 0

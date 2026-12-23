@@ -64,7 +64,14 @@ func (a *App) cmdList(args []string) int {
 	if current != nil {
 		matched, _ = reg.Match(currentRaw)
 		if matched != nil && !*noSync {
+			storedUnifiedMismatch := false
+			if storedRaw, err := a.Store.LoadToken(matched.ID); err == nil {
+				if storedTF, err := agy.ParseTokenFile(storedRaw); err == nil {
+					storedUnifiedMismatch = storedTF.Unified != current.Unified
+				}
+			}
 			if matched.Fingerprint != current.Fingerprint() ||
+				storedUnifiedMismatch ||
 				(current.Email() != "" && matched.Email != current.Email()) ||
 				matched.ProjectID != strings.TrimSpace(current.ProjectID) ||
 				matched.Region != strings.TrimSpace(current.Region) {
@@ -340,8 +347,18 @@ func (a *App) cmdAdd(args []string) int {
 			return a.usageFor("add", "%s", err)
 		}
 		raw = updatedRaw
-		if report := a.Storage.Write(raw); !report.OK() {
+		report := a.Storage.Write(raw)
+		if !report.OK() {
+			if errors.Is(report.Error(), agy.ErrBackup) {
+				return a.failCode("backup_error", "Check the backup directory permissions.", "could not back up the current agy credential")
+			}
+			if err := report.Error(); err != nil {
+				return a.failCode("credential_error", "Run `agy-auth status` to check keyring and file-mirror access.", "could not update the live agy credential: %v", err)
+			}
 			return a.failCode("credential_error", "Run `agy-auth status` to check keyring and file-mirror access.", "could not update the live agy credential")
+		}
+		if err := report.Error(); err != nil {
+			a.warn("%s", err)
 		}
 		if err := a.Storage.SyncSettings(agy.AuthMethodGCP, effectiveProject, effectiveRegion); err != nil {
 			a.warn("settings: %v", err)
