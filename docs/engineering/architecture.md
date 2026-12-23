@@ -49,8 +49,7 @@ agy credential (OS keyring or file)
 keyring + file mirror -> restart agy
 ```
 
-- Keyring item: service `gemini`, account `antigravity` (or `antigravity-unified` on macOS when present / `AGY_AUTH_UNIFIED=1`).
-- File fallback: `~/.gemini/antigravity-cli/antigravity-oauth-token`.
+- Slotted credential store: legacy (`gemini` / `antigravity` + `~/.gemini/antigravity-cli/antigravity-oauth-token`) and unified (`gemini` / `antigravity-unified` + `~/.gemini/antigravity-cli/antigravity-oauth-token-unified`), selected cross-platform via `agy`'s session marker (`~/.gemini/antigravity-unified-session`, or `~/.gemini/antigravity-cli/antigravity-oauth-token-unified-session` when keyring is bypassed) and overridable with `AGY_AUTH_UNIFIED=1|0`.
 - CLI installation id: `~/.gemini/antigravity-cli/installation_id`, with a per-account copy at `accounts/<id>.installation_id`.
 - Desktop updater id: `.updaterId` in the Antigravity user-data directory, with a per-account copy at `desktop/<id>/.updaterId`.
 - `internal/agy/storage.go` is the only place that talks to the keyring.

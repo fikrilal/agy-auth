@@ -4,24 +4,31 @@ This document records the behavior `agy-auth` relies on so changes can be made w
 
 ## Credential storage
 
-Antigravity CLI uses `github.com/zalando/go-keyring` with:
+Antigravity CLI (`agy 1.6+`) uses `github.com/zalando/go-keyring` inside a two-slot store (`slottedTokenStorage`):
 
 - service: `gemini`
-- user/account: `antigravity` (legacy) or `antigravity-unified`
+- legacy slot: keyring user `antigravity`, file `~/.gemini/antigravity-cli/antigravity-oauth-token`
+- unified slot: keyring user `antigravity-unified`, file `~/.gemini/antigravity-cli/antigravity-oauth-token-unified`
 - schema: `org.freedesktop.Secret.Generic` (Linux)
-- label: `Password for 'antigravity' on 'gemini'` (Linux default)
+- label: `Password for 'antigravity' on 'gemini'` (or `antigravity-unified`)
 
 On Linux this is an item in the `login` collection of the Secret Service. On macOS it is a Keychain generic password; on Windows it is a Credential Manager entry.
 
-`agy-auth` selects one slot per invocation for reads, writes, and deletes. On macOS it probes `antigravity-unified` lazily on first keyring access and falls back to `antigravity` only if the Keychain confirms the unified item does not exist, so commands that do not touch the keyring (such as `--help` or `version`) never probe Keychain. It does not fall back on an access error. Linux and Windows keep the legacy default. `AGY_AUTH_UNIFIED=1` or `0` explicitly selects the unified or legacy slot, respectively, without probing. File-only storage does not probe the keyring.
+Across all platforms (Windows, macOS, Linux), `agy 1.6+` selects the active slot by checking (`os.Stat`) a unified session marker file instead of probing the OS keyring:
 
-When the keyring is unavailable, agy falls back to a plain file:
+- Normal mode: `$HOME/.gemini/antigravity-unified-session`
+- Keyring-bypassed mode (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1|true`, non-macOS SSH, WSL, container, Android, or Linux without a D-Bus session socket at `$XDG_RUNTIME_DIR/bus` or `/run/user/<uid>/bus`): `$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified-session`
 
-```
-$HOME/.gemini/antigravity-cli/antigravity-oauth-token
-```
+When the marker exists, `agy` reads only the unified slot; when absent, it reads only the legacy slot. `agy-auth` follows the same rule in auto mode (statelessly, so `switch --live` tracks slot transitions within one process, and inspection commands never probe macOS Keychain). On macOS over SSH, `agy-auth` prefers `$HOME/.gemini/antigravity-unified-session` unless `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` is set, with a fallback to the file-adjacent marker when only that marker exists (preserved across subsequent unified writes). `AGY_AUTH_UNIFIED=1` or `0` explicitly forces the unified or legacy slot for both the keyring account and fallback token file. `AGY_AUTH_STORAGE=file` and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1|true` disable `agy-auth`'s own keyring calls; in keyring-bypassed environments, `agy-auth` prefers the live file over a stale keyring entry on read.
 
-`agy` may also write a keyring timeout marker after a keyring failure and keep using the file for a period. `agy-auth` writes both stores on `switch` and `login` so either path carries the selected account.
+When activating a credential (`switch`, `login`, `import --activate`) in auto mode, `agy-auth` routes writes by `TokenFile.Unified`:
+
+- `"unified": true` → backs up both the current active slot and the target unified slot, writes `antigravity-unified` and `antigravity-oauth-token-unified`, and atomically creates the active unified session marker (`0600`); rolls back a newly written unified slot if marker creation fails, and leaves the legacy slot untouched (matching `agy` and preserving Antigravity Desktop 2.x compatibility).
+- Legacy (`"unified": false`) → backs up both the current active slot and the target legacy slot (plus any stale unified slot), writes `antigravity` and `antigravity-oauth-token`, removes active unified session marker(s) (aborting if an active marker cannot be removed) and any inactive marker best-effort, and cleans up the now-inactive unified slot.
+
+`remove --logout` in auto mode backs up both slots, deletes both slots, and removes unified session markers only when both legacy and unified slots are cleared (preventing a failed legacy removal from resurrecting a stale legacy account). Under `AGY_AUTH_UNIFIED=1`, `remove --logout` deletes only the unified slot and clears unified markers; under `AGY_AUTH_UNIFIED=0`, it deletes only the legacy slot without touching markers.
+
+`agy` may also write a keyring timeout marker after a keyring failure and keep using the file for a period. `agy-auth` writes both keyring and file within the active slot so either path carries the selected account. See [ADR-0008](adr/0008-slotted-credential-storage.md).
 
 The same directory holds the CLI installation id:
 
@@ -175,7 +182,7 @@ If the access token is expired, `internal/usage` refreshes it through `internal/
 
 `agy-auth usage` renders the grouped summary for the live account, the active stored account, or one query-selected snapshot. Each group has a name, description, and `5h`/`weekly` buckets with remaining fraction and reset time; JSON returns the account/email, updated time, and groups. `usage --all` compares the same group rows for every stored account. Ultra/tier-specific groups are displayed automatically when the backend returns them. The per-model `retrieveUserQuota` endpoint is still used by the live auto-switch path, not by the `usage` display.
 
-For unified OAuth credentials (`unified: true`), `internal/usage` delegates refresh and quota lookup to the installed `agy` binary (`AGY_AUTH_AGY_PATH` or `agy` on `PATH`) rather than calling the legacy Code Assist endpoints directly. Each lookup runs `agy login --status` (verifying that the reported email matches the target account) and `agy usage --json` in a private temporary home directory (`agy-auth-quota-*`) with the raw credential written at mode `0600`, synchronized `settings.json`, isolated `HOME`/`XDG_*`/`DBUS_SESSION_BUS_ADDRESS` environment variables, `AGY_CLI_DISABLE_AUTO_UPDATE=1`, `NO_COLOR=1`, and bounded command timeouts. The temporary directory is deleted on exit or cancellation. Plan labels fall back to `user_tier` / `tier_display_name` (or `PayGo` for GCP Pay As You Go tokens when no non-Free tier is set). `list`, `usage`, `usage --all`, `--live`, and `rotate` prefer the live credential for the matched active row so freshly refreshed or unified live tokens are reflected immediately.
+For unified OAuth credentials (`unified: true`), `internal/usage` delegates refresh and quota lookup to the installed `agy` binary (`AGY_AUTH_AGY_PATH` or `agy` on `PATH`) rather than calling the legacy Code Assist endpoints directly. Each lookup runs `agy login --status` (verifying that the reported email matches the target account) and `agy usage --json` in a private temporary home directory (`agy-auth-quota-*`) with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, isolated `HOME`/`USERPROFILE`/`XDG_*`/`DBUS_SESSION_BUS_ADDRESS` environment variables, `AGY_CLI_DISABLE_AUTO_UPDATE=1`, `NO_COLOR=1`, synchronized `settings.json`, and bounded command timeouts. The raw credential is staged at mode `0600` in `antigravity-oauth-token-unified` alongside both unified session markers (`antigravity-oauth-token-unified-session` and `$HOME/.gemini/antigravity-unified-session`), plus `antigravity-oauth-token` as a compatibility fallback for pre-slotted `agy` builds. The temporary directory is deleted on exit or cancellation. Plan labels fall back to `user_tier` / `tier_display_name` (or `PayGo` for GCP Pay As You Go tokens when no non-Free tier is set). `list`, `usage`, `usage --all`, `--live`, and `rotate` prefer the live credential for the matched active row so freshly refreshed or unified live tokens are reflected immediately.
 
 ## Quota rotation
 
@@ -213,9 +220,10 @@ Queries resolve in this order: row number, exact account ID, exact alias, exact 
 2. Validate that it contains an access token or refresh token.
 3. Refuse to switch to an expired access token with no refresh token.
 4. If the live `installation_id` is not stored yet, save it on the account that owns the current credential. `login` and `import --activate` first store that credential when it is not already in the registry. If the id cannot be bound, the incoming account gets a new id instead of the unbound one.
-5. Write the raw document to:
-   - the selected keyring slot (`gemini` / `antigravity` or `antigravity-unified`) via go-keyring, and
-   - the file fallback, atomically with mode `0600`.
+5. Write the raw document to the target slot (`unified` for `"unified": true`, `legacy` otherwise, or the slot forced by `AGY_AUTH_UNIFIED`):
+   - the target keyring slot (`gemini` / `antigravity` or `antigravity-unified`) via go-keyring,
+   - the target file fallback (`antigravity-oauth-token` or `antigravity-oauth-token-unified`), atomically with mode `0600`, and
+   - update the unified session marker (create for unified; remove markers and clean up stale unified artifacts for legacy in auto mode).
 6. Write the selected account's `installation_id` next to the credential file. Mint one when that account has none and the live id already belongs to another account.
 7. Update `active`, `previous`, and `last_used_at`.
 8. Print a reminder to restart agy.
@@ -261,7 +269,7 @@ The login flow uses the public Antigravity/Gemini OAuth client embedded in the a
 
 The callback page displays the authorization code in a copyable box. It removes `code` from the address bar but keeps `state`. `agy-auth` accepts a bare code or a callback URL and validates `state` when present.
 
-`login --via-agy` runs the installed `agy` in a temporary `HOME` with `DBUS_SESSION_BUS_ADDRESS`/`XDG_RUNTIME_DIR` cleared so it uses file storage, not the live keyring. The temporary credential is parsed and imported only after agy exits; the real keyring/file credential is written after the registry update. Canceling or failing the agy flow leaves the real active credential untouched, and the temporary home is removed.
+`login --via-agy` runs the installed `agy` in a temporary `HOME` using `agy.IsolatedAgyEnv` (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, disabled `DBUS_SESSION_BUS_ADDRESS` socket, and stripped host auth/project/directory-override/gateway variables) so `agy` uses file storage on all platforms instead of the live keyring. After `agy` exits, `agy-auth` resolves the resulting unified or legacy credential via explicit session-marker checks and raw file reads, validates it, imports it into the registry, and activates it in the matching live slot. Canceling or failing the agy flow leaves the real active credential untouched, and the temporary home is removed.
 
 The token exchange sends `client_id`, `client_secret`, `code`, `code_verifier`, `grant_type=authorization_code`, and `redirect_uri`.
 
@@ -296,7 +304,7 @@ If Google rotates the client:
 
 The Antigravity Desktop application runs as an Electron environment with separate user data in `~/.config/Antigravity/` (on Linux), `~/Library/Application Support/Antigravity` (on macOS), and `%APPDATA%\Antigravity` (on Windows), plus an embedded standalone `language_server` that stores its runtime data in `~/.gemini/antigravity/`.
 
-Antigravity Desktop 2.x authenticates through its embedded `language_server`, sharing the OS keyring entry (`gemini` / `antigravity`, or `antigravity-unified` on newer macOS installs) with the CLI and falling back to `~/.gemini/jetski-standalone-oauth-token` when the keyring is unavailable. On unified switches (`--target=all`), `agy-auth` mirrors the active credential to both the CLI fallback token file and `~/.gemini/jetski-standalone-oauth-token` (overrideable with `AGY_AUTH_DESKTOP_TOKEN_FILE`), even for accounts added via `agy-auth login` that do not have a captured Desktop profile snapshot yet.
+Antigravity Desktop 2.x authenticates through its embedded `language_server`, sharing the legacy OS keyring entry (`gemini` / `antigravity`) with the CLI and falling back to `~/.gemini/jetski-standalone-oauth-token` when the keyring is unavailable. On combined CLI + Desktop switches (`--target=all`), `agy-auth` mirrors the active credential to both the active CLI fallback token file and `~/.gemini/jetski-standalone-oauth-token` (overrideable with `AGY_AUTH_DESKTOP_TOKEN_FILE`), even for accounts added via `agy-auth login` that do not have a captured Desktop profile snapshot yet.
 
 Desktop session and identity state is preserved across:
 - `Cookies` and `Cookies-journal` (Chromium encrypted SQLite database)
