@@ -122,7 +122,10 @@ func (a *App) cmdRemove(args []string) int {
 	}
 	if *logout && current != nil && (matched == nil || removeIDs[matched.ID]) {
 		if err := a.Storage.SnapshotCurrent(); err != nil {
-			return a.failCode("backup_error", "Check the backup directory permissions.", "could not back up the current agy credential")
+			if errors.Is(err, agy.ErrBackup) {
+				return a.failCode("backup_error", "Check the backup directory permissions.", "could not back up the current agy credential")
+			}
+			return a.failCode("credential_error", "Check permissions on ~/.gemini and the unified session marker.", "could not inspect the current agy credential: %v", err)
 		}
 	}
 

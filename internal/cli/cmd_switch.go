@@ -203,6 +203,9 @@ func (a *App) switchAccount(reg *registry.Registry, account *registry.Account, o
 					if errors.Is(report.Error(), agy.ErrBackup) {
 						return nil, a.failCode("backup_error", "Check the backup directory permissions.", "could not back up the current agy credential")
 					}
+					if err := report.Error(); err != nil {
+						return nil, a.failCode("credential_write_failed", "Run `agy-auth status` to check keyring and file-mirror access.", "could not write the agy credential: %v", err)
+					}
 					return nil, a.failCode("credential_write_failed", "Run `agy-auth status` to check keyring and file-mirror access.", "could not write the agy credential")
 				}
 				if err := report.Error(); err != nil {

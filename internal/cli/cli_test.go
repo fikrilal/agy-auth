@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -2120,8 +2121,8 @@ func TestLoginViaAgyInvalidTokenLeavesActiveUntouched(t *testing.T) {
 		t.Fatalf("login exit = %d", code)
 	}
 	envelope := decodeTestEnvelope(t, out)
-	if envelope.Error == nil || envelope.Error.Code != "credential_error" {
-		t.Fatalf("error = %+v", envelope.Error)
+	if envelope.Error == nil || envelope.Error.Code != "credential_error" || !strings.Contains(envelope.Error.Message, "invalid") {
+		t.Fatalf("error = %+v, want invalid credential_error", envelope.Error)
 	}
 	after, err := os.ReadFile(env.tokenPath)
 	if err != nil {
@@ -4281,5 +4282,409 @@ func TestPathAndStatusUseKeyringAccount(t *testing.T) {
 	}
 	if statusData["keyring_user"] != agy.KeyringUser {
 		t.Fatalf("status keyring_user = %v, want %q", statusData["keyring_user"], agy.KeyringUser)
+	}
+	if statusData["slot"] != string(agy.SlotLegacy) {
+		t.Fatalf("status slot = %v, want %q", statusData["slot"], agy.SlotLegacy)
+	}
+}
+
+func makeUnifiedCLIToken(t *testing.T, email, sub, refresh string) []byte {
+	t.Helper()
+	raw := makeCLIToken(t, email, sub, refresh)
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["unified"] = true
+	doc["id_token_email"] = email
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(out, '\n')
+}
+
+func TestPathStatusAndSwitchAcrossLegacyAndUnifiedSlots(t *testing.T) {
+	env := newTestEnv(t, false)
+	legacyRaw := makeCLIToken(t, "legacy@example.com", "sub-legacy", "ref-legacy")
+	unifiedRaw := makeUnifiedCLIToken(t, "unified@example.com", "sub-unified", "ref-unified")
+
+	// Start with a unified credential on disk + file-adjacent marker (as in isolated test storage).
+	unifiedPath := env.tokenPath + agy.UnifiedSuffix
+	flagPath := env.tokenPath + agy.UnifiedSessionSuffix
+	if err := os.MkdirAll(filepath.Dir(unifiedPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unifiedPath, unifiedRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(flagPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// path & status report unified slot, unified file, and unified keyring user.
+	app, out, errOut := env.app("")
+	app.Storage.User = ""
+	if code := app.Run([]string{"path", "--json"}); code != 0 {
+		t.Fatalf("path --json exit = %d, stderr = %s", code, errOut)
+	}
+	var pathData map[string]any
+	if err := json.Unmarshal(decodeTestEnvelope(t, out).Data, &pathData); err != nil {
+		t.Fatal(err)
+	}
+	if pathData["slot"] != string(agy.SlotUnified) || pathData["agy_token_file"] != unifiedPath || pathData["keyring_user"] != agy.UnifiedKeyringUser || pathData["session_flag"] != flagPath {
+		t.Fatalf("unexpected unified path data: %+v", pathData)
+	}
+
+	app, out, errOut = env.app("")
+	app.Storage.User = ""
+	if code := app.Run([]string{"status", "--json"}); code != 0 {
+		t.Fatalf("status --json exit = %d, stderr = %s", code, errOut)
+	}
+	var statusData map[string]any
+	if err := json.Unmarshal(decodeTestEnvelope(t, out).Data, &statusData); err != nil {
+		t.Fatal(err)
+	}
+	if statusData["slot"] != string(agy.SlotUnified) || statusData["token_file"] != unifiedPath || statusData["keyring_user"] != agy.UnifiedKeyringUser {
+		t.Fatalf("unexpected unified status data: %+v", statusData)
+	}
+
+	// Add the live unified account, then import a legacy account.
+	app, _, errOut = env.app("")
+	if code := app.Run([]string{"add", "--alias", "uni"}); code != 0 {
+		t.Fatalf("add unified exit = %d, stderr = %s", code, errOut)
+	}
+	legacyImport := filepath.Join(env.dir, "legacy-import.json")
+	if err := os.WriteFile(legacyImport, legacyRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app, _, errOut = env.app("")
+	if code := app.Run([]string{"import", legacyImport, "--alias", "leg"}); code != 0 {
+		t.Fatalf("import legacy exit = %d, stderr = %s", code, errOut)
+	}
+
+	// Exercise live controller (loadLiveRows, liveSwitchWithOpts, liveRemove) on ONE
+	// persistent App/Storage instance across unified -> legacy -> unified -> logout.
+	liveApp, _, _ := env.app("")
+	liveApp.Storage.User = ""
+	reg, err := liveApp.Store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	legAcc := reg.Resolve("leg")
+	if len(legAcc) != 1 {
+		t.Fatalf("resolve leg = %+v", legAcc)
+	}
+	uniAcc := reg.Resolve("uni")
+	if len(uniAcc) != 1 {
+		t.Fatalf("resolve uni = %+v", uniAcc)
+	}
+
+	action := liveApp.liveSwitchWithOpts(legAcc[0].ID, legAcc[0].DisplayName(), switchOptions{Target: "cli"})
+	if !strings.HasPrefix(action, "Switched to") {
+		t.Fatalf("liveSwitchWithOpts leg = %q", action)
+	}
+	if _, err := os.Stat(flagPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unified flag should be removed after live switch to legacy: %v", err)
+	}
+	if _, err := os.Stat(unifiedPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale unified file should be removed after live switch to legacy: %v", err)
+	}
+	rows, _, err := liveApp.loadLiveRows(liveModeSwitch, false)
+	if err != nil || len(rows) != 2 || !rows[0].Active || rows[0].ID != legAcc[0].ID {
+		t.Fatalf("loadLiveRows after leg = (%+v, %v)", rows, err)
+	}
+	read, err := liveApp.Storage.Read()
+	if err != nil || read.Slot != agy.SlotLegacy || !bytes.Equal(read.Raw, legacyRaw) {
+		t.Fatalf("live storage after switch leg = %+v, err=%v", read, err)
+	}
+
+	action = liveApp.liveSwitchWithOpts(uniAcc[0].ID, uniAcc[0].DisplayName(), switchOptions{Target: "cli"})
+	if !strings.HasPrefix(action, "Switched to") {
+		t.Fatalf("liveSwitchWithOpts uni = %q", action)
+	}
+	if _, err := os.Stat(flagPath); err != nil {
+		t.Fatalf("unified flag should exist after live switch back to unified: %v", err)
+	}
+	rows, _, err = liveApp.loadLiveRows(liveModeSwitch, false)
+	if err != nil || len(rows) != 2 || !rows[0].Active || rows[0].ID != uniAcc[0].ID {
+		t.Fatalf("loadLiveRows after uni = (%+v, %v)", rows, err)
+	}
+	read, err = liveApp.Storage.Read()
+	if err != nil || read.Slot != agy.SlotUnified || !bytes.Equal(read.Raw, unifiedRaw) {
+		t.Fatalf("live storage after switch uni = %+v, err=%v", read, err)
+	}
+
+	// liveRemove --logout clears both slots and the unified marker.
+	action = liveApp.liveRemove([]string{uniAcc[0].ID}, true)
+	if !strings.HasPrefix(action, "Removed") {
+		t.Fatalf("liveRemove logout = %q", action)
+	}
+	for _, p := range []string{env.tokenPath, unifiedPath, flagPath} {
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s should be removed by liveRemove --logout: %v", p, err)
+		}
+	}
+}
+
+func TestLoginViaAgyUnifiedCredentialAndIsolation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake agy shell stub is POSIX-only")
+	}
+	env := newTestEnv(t, true)
+	unifiedRaw := makeUnifiedCLIToken(t, "via-unified@example.com", "sub-via-u", "ref-via-u")
+
+	payloadPath := filepath.Join(t.TempDir(), "unified-payload.json")
+	if err := os.WriteFile(payloadPath, unifiedRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scriptPath := filepath.Join(t.TempDir(), "fake-agy-unified")
+	script := fmt.Sprintf(`#!/bin/sh
+set -eu
+test "${AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-}" = "1"
+test "${AGY_CLI_DISABLE_AUTO_UPDATE:-}" = "1"
+test "${DBUS_SESSION_BUS_ADDRESS:-}" = "unix:path=$HOME/disabled-dbus"
+test -z "${AGY_AUTH_UNIFIED:-}"
+test -z "${AGY_UNIFIED_LOGIN:-}"
+test -z "${AGY_ADC_AUTH:-}"
+test -z "${GEMINI_API_KEY:-}"
+test -z "${GOOGLE_APPLICATION_CREDENTIALS:-}"
+test -z "${ANTIGRAVITY_PROJECT_ID:-}"
+test -z "${ANTIGRAVITY_GEMINI_DIR:-}"
+test -z "${AGY_LLM_GATEWAY_URL:-}"
+mkdir -p "$HOME/.gemini/antigravity-cli"
+cp %q "$HOME/.gemini/antigravity-cli/%s"
+: > "$HOME/.gemini/antigravity-cli/%s"
+`, payloadPath, agy.UnifiedTokenFileName, agy.FileUnifiedSessionFileName)
+	if err := os.WriteFile(scriptPath, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("AGY_AUTH_UNIFIED", "0")
+	t.Setenv("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "0")
+	t.Setenv("AGY_UNIFIED_LOGIN", "0")
+	t.Setenv("AGY_ADC_AUTH", "1")
+	t.Setenv("GEMINI_API_KEY", "placeholder")
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "/tmp/fake-adc.json")
+	t.Setenv("ANTIGRAVITY_PROJECT_ID", "leaked-project")
+	t.Setenv("ANTIGRAVITY_GEMINI_DIR", "/tmp/leaked-gemini")
+	t.Setenv("AGY_LLM_GATEWAY_URL", "https://gateway.invalid")
+
+	app, out, errOut := loginTestApp(t, env)
+	if code := app.Run([]string{"login", "--via-agy", "--agy", scriptPath, "--alias", "viau", "--json"}); code != 0 {
+		t.Fatalf("login --via-agy unified exit = %d, stderr = %s", code, errOut)
+	}
+	var payload struct {
+		Account registry.Account `json:"account"`
+	}
+	if err := json.Unmarshal(decodeTestEnvelope(t, out).Data, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Account.Email != "via-unified@example.com" || payload.Account.Alias != "viau" {
+		t.Fatalf("unexpected imported unified account: %+v", payload.Account)
+	}
+	// Activated into the unified slot + session flag!
+	read, err := app.Storage.Read()
+	if err != nil || read.Slot != agy.SlotUnified || !bytes.Equal(read.Raw, unifiedRaw) {
+		t.Fatalf("expected active unified credential after --via-agy, got %+v, err=%v", read, err)
+	}
+
+	// Relative --agy path still executes after command.Dir changes to temp home.
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(filepath.Dir(scriptPath)); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origWD) }()
+	relPath := "." + string(filepath.Separator) + filepath.Base(scriptPath)
+	app, _, errOut = loginTestApp(t, env)
+	if code := app.Run([]string{"login", "--via-agy", "--agy", relPath, "--json"}); code != 0 {
+		t.Fatalf("login --via-agy with relative --agy exit = %d, stderr = %s", code, errOut)
+	}
+}
+
+func TestReadIsolatedViaAgyCredentialSlotRouting(t *testing.T) {
+	legacyRaw := makeCLIToken(t, "stale-leg@example.com", "sub-leg", "ref-leg")
+	unifiedRaw := makeUnifiedCLIToken(t, "uni@example.com", "sub-uni", "ref-uni")
+
+	t.Run("primary unified marker wins even when legacy file is corrupt or populated", func(t *testing.T) {
+		home := t.TempDir()
+		cliDir := filepath.Join(home, ".gemini", "antigravity-cli")
+		if err := os.MkdirAll(cliDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		legacyPath := filepath.Join(cliDir, agy.LegacyTokenFileName)
+		if err := os.WriteFile(legacyPath, []byte("{corrupt"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(legacyPath+agy.UnifiedSuffix, unifiedRaw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(home, ".gemini", agy.UnifiedSessionFileName), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := readIsolatedViaAgyCredential(home, legacyPath)
+		if err != nil || !bytes.Equal(raw, unifiedRaw) {
+			t.Fatalf("readIsolatedViaAgyCredential = (%q, %v), want unified", raw, err)
+		}
+	})
+
+	t.Run("active unified marker with missing unified file does not fall back to legacy file", func(t *testing.T) {
+		home := t.TempDir()
+		cliDir := filepath.Join(home, ".gemini", "antigravity-cli")
+		if err := os.MkdirAll(cliDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		legacyPath := filepath.Join(cliDir, agy.LegacyTokenFileName)
+		if err := os.WriteFile(legacyPath, legacyRaw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(legacyPath+agy.UnifiedSessionSuffix, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readIsolatedViaAgyCredential(home, legacyPath); !errors.Is(err, agy.ErrNoCredentials) {
+			t.Fatalf("expected ErrNoCredentials, got %v", err)
+		}
+	})
+}
+
+func TestStatusPathErrorAndMirrorState(t *testing.T) {
+	legacyRaw := makeCLIToken(t, "same@example.com", "sub-same", "ref-same")
+	unifiedRaw := makeUnifiedCLIToken(t, "same@example.com", "sub-same", "ref-same")
+
+	// mirrorState detects Unified drift even with identical refresh token.
+	if got := mirrorState(unifiedRaw, legacyRaw, nil, nil); !strings.Contains(got, "different credentials") {
+		t.Fatalf("mirrorState unified vs legacy = %q, want different credentials", got)
+	}
+	if got := mirrorState(unifiedRaw, unifiedRaw, nil, nil); got != "in sync" {
+		t.Fatalf("mirrorState synced unified = %q, want in sync", got)
+	}
+	// mirrorState distinguishes I/O or corrupt errors from missing credentials.
+	if got := mirrorState(legacyRaw, []byte("bad"), nil, nil); got != "keyring only (file mirror unreadable or invalid)" {
+		t.Fatalf("mirrorState corrupt file = %q", got)
+	}
+	if got := mirrorState(nil, legacyRaw, errors.New("keyring timeout"), nil); got != "file only (keyring unreadable or invalid)" {
+		t.Fatalf("mirrorState keyring error = %q", got)
+	}
+	if got := mirrorState(nil, nil, errors.New("timeout"), agy.ErrNoCredentials); got != "unavailable (credential store unreadable or invalid)" {
+		t.Fatalf("mirrorState unreadable = %q", got)
+	}
+	if got := mirrorState(nil, nil, agy.ErrNoCredentials, agy.ErrNoCredentials); got != "no credentials" {
+		t.Fatalf("mirrorState empty = %q", got)
+	}
+
+	// ActiveTarget error fails status and path instead of fabricating slot=legacy.
+	env := newTestEnv(t, false)
+	blocker := filepath.Join(env.dir, "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{"status", "path"} {
+		app, out, _ := env.app("")
+		app.Storage.SessionFlagPath = filepath.Join(blocker, "flag")
+		app.Storage.KeyringBypassed = func() bool { return false }
+		if code := app.Run([]string{cmd, "--json"}); code == 0 {
+			t.Fatalf("%s --json succeeded despite ActiveTarget error: %s", cmd, out.String())
+		}
+		decoded := decodeTestEnvelope(t, out)
+		if decoded.Error == nil || decoded.Error.Code != "credential_error" {
+			t.Fatalf("%s error = %+v, want credential_error", cmd, decoded.Error)
+		}
+	}
+}
+
+func TestListAutoSyncRefreshesUnifiedTransition(t *testing.T) {
+	env := newTestEnv(t, false)
+	legacyRaw := makeCLIToken(t, "mig@example.com", "sub-mig", "ref-mig")
+	unifiedRaw := makeUnifiedCLIToken(t, "mig@example.com", "sub-mig", "ref-mig")
+
+	// Start with legacy credential stored in registry.
+	if err := os.MkdirAll(filepath.Dir(env.tokenPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(env.tokenPath, legacyRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app, _, errOut := env.app("")
+	if code := app.Run([]string{"add", "--alias", "mig"}); code != 0 {
+		t.Fatalf("add exit = %d, stderr = %s", code, errOut)
+	}
+
+	// Live credential migrates to unified with the SAME refresh token and email.
+	if err := os.WriteFile(env.tokenPath+agy.UnifiedSuffix, unifiedRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(env.tokenPath+agy.UnifiedSessionSuffix, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app, _, errOut = env.app("")
+	if code := app.Run([]string{"list", "--no-usage"}); code != 0 {
+		t.Fatalf("list exit = %d, stderr = %s", code, errOut)
+	}
+
+	reg, err := app.Store.Load()
+	if err != nil || len(reg.Accounts) != 1 {
+		t.Fatalf("load registry = (%+v, %v)", reg, err)
+	}
+	storedRaw, err := app.Store.LoadToken(reg.Accounts[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storedTF, err := agy.ParseTokenFile(storedRaw)
+	if err != nil || !storedTF.Unified {
+		t.Fatalf("expected list auto-sync to update stored snapshot to unified=true, got %+v (err=%v)", storedTF, err)
+	}
+}
+
+func TestImportActivateAndAddGCPSurfaceWriteWarnings(t *testing.T) {
+	env := newTestEnv(t, false)
+	unifiedRaw := makeUnifiedCLIToken(t, "warn-u@example.com", "sub-wu", "ref-wu")
+	legacyRaw := makeCLIToken(t, "warn-l@example.com", "sub-wl", "ref-wl")
+
+	// Seed unified credential and place a non-empty directory at the inactive secondary
+	// flag path so switching to legacy succeeds with a partial WriteReport warning.
+	primaryFlag := filepath.Join(env.dir, agy.UnifiedSessionFileName)
+	inactiveFlagDir := env.tokenPath + agy.UnifiedSessionSuffix
+	if err := os.MkdirAll(filepath.Dir(env.tokenPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(env.tokenPath+agy.UnifiedSuffix, unifiedRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(primaryFlag, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(inactiveFlagDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inactiveFlagDir, "child"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	importFile := filepath.Join(env.dir, "import-legacy.json")
+	if err := os.WriteFile(importFile, legacyRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app, _, errOut := env.app("")
+	app.Storage.SessionFlagPath = primaryFlag
+	app.Storage.KeyringBypassed = func() bool { return false }
+	if code := app.Run([]string{"import", importFile, "--activate"}); code != 0 {
+		t.Fatalf("import --activate exit = %d, stderr = %s", code, errOut)
+	}
+	if !strings.Contains(errOut.String(), "warning:") {
+		t.Fatalf("expected import --activate to warn on partial write error, stderr = %q", errOut.String())
+	}
+
+	// Now add --gcp on legacy with the same blocked inactive secondary flag -> warns too.
+	app, _, errOut = env.app("")
+	app.Storage.SessionFlagPath = primaryFlag
+	app.Storage.KeyringBypassed = func() bool { return false }
+	if code := app.Run([]string{"add", "--gcp", "--project", "demo-proj", "--target", "cli"}); code != 0 {
+		t.Fatalf("add --gcp exit = %d, stderr = %s", code, errOut)
+	}
+	if !strings.Contains(errOut.String(), "warning:") {
+		t.Fatalf("expected add --gcp to warn on partial write error, stderr = %q", errOut.String())
 	}
 }

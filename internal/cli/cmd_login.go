@@ -177,9 +177,13 @@ func (a *App) loginOAuth(alias, authMethod, projectID, region string, noBrowser 
 		if errors.Is(report.Error(), agy.ErrBackup) {
 			return a.failCode("backup_error", fmt.Sprintf("The account is saved; fix backup permissions and run `agy-auth switch %s`.", result.Account.ID), "could not back up the current agy credential")
 		}
+		msg := "the account was saved, but the agy credential could not be written"
+		if err := report.Error(); err != nil {
+			msg = fmt.Sprintf("%s: %v", msg, err)
+		}
 		return a.errorDoc(1, ErrorDoc{
 			Code:    "state_uncertain",
-			Message: "the account was saved, but the agy credential could not be written",
+			Message: msg,
 			Hint:    fmt.Sprintf("Run `agy-auth switch %s` after fixing credential storage.", result.Account.ID),
 		})
 	}
@@ -221,6 +225,15 @@ func (a *App) loginViaAgy(alias, agyPath string, isGCP bool, projectID, region s
 			return a.failCode("agy_not_found", "Pass --agy <path> or set AGY_AUTH_AGY_PATH.", "agy executable not found in PATH")
 		}
 		binary = found
+	} else {
+		found, err := exec.LookPath(binary)
+		if err != nil {
+			return a.failCode("agy_not_found", "Pass --agy <path> or set AGY_AUTH_AGY_PATH.", "agy executable not found: %s", binary)
+		}
+		binary = found
+	}
+	if abs, err := filepath.Abs(binary); err == nil {
+		binary = abs
 	}
 	if a.StdinFile == nil || a.StdoutFile == nil || a.StderrFile == nil {
 		return a.usageFor("login", "interactive terminal unavailable for --via-agy")
@@ -232,7 +245,7 @@ func (a *App) loginViaAgy(alias, agyPath string, isGCP bool, projectID, region s
 	}
 	defer os.RemoveAll(home)
 	isolatedCLI := filepath.Join(home, ".gemini", "antigravity-cli")
-	tokenPath := filepath.Join(isolatedCLI, "antigravity-oauth-token")
+	tokenPath := filepath.Join(isolatedCLI, agy.LegacyTokenFileName)
 	if err := os.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
 		return a.failCode("credential_error", "Check that the temporary directory is writable.", "could not prepare the isolated login directory")
 	}
@@ -246,8 +259,8 @@ func (a *App) loginViaAgy(alias, agyPath string, isGCP bool, projectID, region s
 	fmt.Fprintln(a.promptWriter(), "Starting agy in an isolated login directory. Your current account will not be changed unless sign-in succeeds.")
 	runErr := command.Run()
 
-	raw, err := os.ReadFile(tokenPath)
-	if errors.Is(err, os.ErrNotExist) {
+	raw, err := readIsolatedViaAgyCredential(home, tokenPath)
+	if errors.Is(err, agy.ErrNoCredentials) {
 		return a.failCode("credential_not_found", "Your previous active account was not changed. Run `agy-auth list` to verify it.", "agy did not leave a credential in the isolated login directory")
 	}
 	if err != nil {
@@ -320,9 +333,13 @@ func (a *App) loginViaAgy(alias, agyPath string, isGCP bool, projectID, region s
 		if errors.Is(report.Error(), agy.ErrBackup) {
 			return a.failCode("backup_error", fmt.Sprintf("The account is saved; fix backup permissions and run `agy-auth switch %s`.", result.Account.ID), "could not back up the current agy credential")
 		}
+		msg := "the account was saved, but the agy credential could not be written"
+		if err := report.Error(); err != nil {
+			msg = fmt.Sprintf("%s: %v", msg, err)
+		}
 		return a.errorDoc(1, ErrorDoc{
 			Code:    "state_uncertain",
-			Message: "the account was saved, but the agy credential could not be written",
+			Message: msg,
 			Hint:    fmt.Sprintf("Run `agy-auth switch %s` after fixing credential storage.", result.Account.ID),
 		})
 	}
@@ -355,30 +372,39 @@ func (a *App) loginViaAgy(alias, agyPath string, isGCP bool, projectID, region s
 	return a.finishLoginWithDesktop(result, report, deskRes, warnings)
 }
 
-func isolatedAgyEnv(home string) []string {
-	result := make([]string, 0, len(os.Environ())+6)
-	for _, entry := range os.Environ() {
-		switch {
-		case strings.HasPrefix(entry, "HOME="),
-			strings.HasPrefix(entry, "USERPROFILE="),
-			strings.HasPrefix(entry, "DBUS_SESSION_BUS_ADDRESS="),
-			strings.HasPrefix(entry, "XDG_RUNTIME_DIR="),
-			strings.HasPrefix(entry, "XDG_CONFIG_HOME="),
-			strings.HasPrefix(entry, "XDG_CACHE_HOME="):
-			continue
-		default:
-			result = append(result, entry)
+func readIsolatedViaAgyCredential(home, legacyTokenPath string) ([]byte, error) {
+	// Resolve the slot explicitly via agy's session markers, then read raw
+	// bytes without parsing so loginViaAgy's agy.ParseTokenFile step classifies
+	// corrupt credentials separately from filesystem I/O failures and never
+	// falls back to an inactive legacy file when a unified marker is present.
+	fileFlag := legacyTokenPath + agy.UnifiedSessionSuffix
+	primaryFlag := filepath.Join(home, ".gemini", agy.UnifiedSessionFileName)
+
+	useUnified := false
+	for _, flagPath := range []string{fileFlag, primaryFlag} {
+		_, err := os.Stat(flagPath)
+		if err == nil {
+			useUnified = true
+			break
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
 		}
 	}
-	return append(result,
-		"HOME="+home,
-		"USERPROFILE="+home,
-		"DBUS_SESSION_BUS_ADDRESS=",
-		"XDG_RUNTIME_DIR=",
-		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
-		"XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
-		"AGY_CLI_DISABLE_AUTO_UPDATE=1",
-	)
+
+	targetPath := legacyTokenPath
+	if useUnified {
+		targetPath = legacyTokenPath + agy.UnifiedSuffix
+	}
+	raw, err := os.ReadFile(targetPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, agy.ErrNoCredentials
+	}
+	return raw, err
+}
+
+func isolatedAgyEnv(home string) []string {
+	return agy.IsolatedAgyEnv(os.Environ(), home, false)
 }
 
 func (a *App) existingRefreshToken(tokenFile agy.TokenFile) string {

@@ -24,16 +24,21 @@ func (a *App) cmdStatus(args []string) int {
 		return a.failCode("registry_error", "Run `agy-auth status` or `agy-auth path` to check storage.", "could not read the account registry")
 	}
 
+	state, stateErr := a.Storage.ReadActiveState()
+	if stateErr != nil {
+		return a.failCode("credential_error", "Check permissions on ~/.gemini and the unified session marker.", "could not inspect active agy credential slot: %v", stateErr)
+	}
+	target := state.Target
+
 	var currentRaw []byte
 	var current *agy.TokenFile
 	var currentSource agy.Source
-	read, readErr := a.Storage.Read()
-	if readErr == nil {
-		currentRaw = read.Raw
-		currentSource = read.Source
+	if state.CurrentErr == nil {
+		currentRaw = state.Current.Raw
+		currentSource = state.Current.Source
 		current, _ = agy.ParseTokenFile(currentRaw)
-	} else if !errors.Is(readErr, agy.ErrNoCredentials) {
-		a.warn("%v", readErr)
+	} else if !errors.Is(state.CurrentErr, agy.ErrNoCredentials) {
+		a.warn("%v", state.CurrentErr)
 	}
 
 	var matched = (*accountView)(nil)
@@ -45,8 +50,7 @@ func (a *App) cmdStatus(args []string) int {
 		}
 	}
 
-	keyringRaw, fileRaw, keyringErr, fileErr := a.Storage.ReadBoth()
-	mirror := mirrorState(keyringRaw, fileRaw, keyringErr, fileErr)
+	mirror := mirrorState(state.KeyringRaw, state.FileRaw, state.KeyringErr, state.FileErr)
 	running := runningAgyCount()
 	var desktopRunning bool
 	var desktopPid int
@@ -73,13 +77,17 @@ func (a *App) cmdStatus(args []string) int {
 			"registry":          a.Store.Dir,
 			"registry_file":     a.Store.Registry,
 			"accounts_dir":      a.Store.AccountsDir,
-			"token_file":        a.Storage.FilePath,
-			"keyring_service":   a.Storage.Service,
-			"keyring_user":      a.Storage.KeyringAccount(),
+			"slot":              string(target.Slot),
+			"token_file":        target.FilePath,
+			"keyring_service":   target.KeyringService,
+			"keyring_user":      target.KeyringUser,
 			"keyring_available": a.Storage.KeyringAvailable(),
 			"mirror":            mirror,
 			"running_agy":       running,
 			"stored_accounts":   len(reg.Accounts),
+		}
+		if target.SessionFlagPath != "" {
+			payload["session_flag"] = target.SessionFlagPath
 		}
 		if a.Desktop != nil {
 			payload["desktop_config"] = a.Desktop.ConfigDir
@@ -132,12 +140,16 @@ func (a *App) cmdStatus(args []string) int {
 	}
 
 	fmt.Fprintf(a.Out, "Registry:   %s\n", a.Store.Dir)
-	fmt.Fprintf(a.Out, "Token file: %s\n", a.Storage.FilePath)
+	fmt.Fprintf(a.Out, "Slot:       %s\n", target.Slot)
+	fmt.Fprintf(a.Out, "Token file: %s\n", target.FilePath)
+	if target.SessionFlagPath != "" {
+		fmt.Fprintf(a.Out, "Session:    %s\n", target.SessionFlagPath)
+	}
 	keyringState := a.green("available")
 	if !a.Storage.KeyringAvailable() {
 		keyringState = a.yellow("unavailable")
 	}
-	fmt.Fprintf(a.Out, "Keyring:    %s / %s (%s)\n", a.Storage.Service, a.Storage.KeyringAccount(), keyringState)
+	fmt.Fprintf(a.Out, "Keyring:    %s / %s (%s)\n", target.KeyringService, target.KeyringUser, keyringState)
 	fmt.Fprintln(a.Out)
 
 	if current == nil {
@@ -205,6 +217,7 @@ func mirrorState(keyringRaw, fileRaw []byte, keyringErr, fileErr error) string {
 	switch {
 	case keyringOK && fileOK:
 		if keyringToken.Fingerprint() == fileToken.Fingerprint() &&
+			keyringToken.Unified == fileToken.Unified &&
 			strings.TrimSpace(keyringToken.AuthMethod) == strings.TrimSpace(fileToken.AuthMethod) &&
 			strings.TrimSpace(keyringToken.ProjectID) == strings.TrimSpace(fileToken.ProjectID) &&
 			strings.TrimSpace(keyringToken.Region) == strings.TrimSpace(fileToken.Region) {
@@ -212,11 +225,20 @@ func mirrorState(keyringRaw, fileRaw []byte, keyringErr, fileErr error) string {
 		}
 		return "keyring and file contain different credentials (run switch again)"
 	case keyringOK:
-		return "keyring only (file mirror missing)"
+		if errors.Is(fileErr, agy.ErrNoCredentials) {
+			return "keyring only (file mirror missing)"
+		}
+		return "keyring only (file mirror unreadable or invalid)"
 	case fileOK:
-		return "file only (keyring unavailable or empty)"
+		if errors.Is(keyringErr, agy.ErrNoCredentials) {
+			return "file only (keyring unavailable or empty)"
+		}
+		return "file only (keyring unreadable or invalid)"
 	default:
-		return "no credentials"
+		if errors.Is(keyringErr, agy.ErrNoCredentials) && errors.Is(fileErr, agy.ErrNoCredentials) {
+			return "no credentials"
+		}
+		return "unavailable (credential store unreadable or invalid)"
 	}
 }
 

@@ -160,11 +160,18 @@ func (a *App) cmdImport(args []string) int {
 			if errors.Is(writeReport.Error(), agy.ErrBackup) {
 				return a.failCode("backup_error", fmt.Sprintf("The account is imported; fix backup permissions and run `agy-auth switch %s`.", report.Imported[0].ID), "could not back up the current agy credential")
 			}
+			msg := "imported the account but could not write the agy credential"
+			if err := writeReport.Error(); err != nil {
+				msg = fmt.Sprintf("%s: %v", msg, err)
+			}
 			return a.errorDoc(1, ErrorDoc{
 				Code:    "state_uncertain",
-				Message: "imported the account but could not write the agy credential",
+				Message: msg,
 				Hint:    fmt.Sprintf("Run `agy-auth switch %s` after fixing credential storage.", report.Imported[0].ID),
 			})
+		}
+		if err := writeReport.Error(); err != nil {
+			a.warn("%s", err)
 		}
 		if tf, err := agy.ParseTokenFile(singleRaw); err == nil {
 			if err := a.Storage.SyncSettings(tf.AuthMethod, tf.ProjectID, tf.Region); err != nil {

@@ -189,8 +189,8 @@ var commandSpecs = []CommandSpec{
 		Synopsis: "status",
 		Summary:  "Show credential storage health",
 		Usage:    []string{"agy-auth status"},
-		Description: "Show the live agy account, token expiry, registry paths, keyring/file mirror\n" +
-			"state, and whether agy is currently running.",
+		Description: "Show the live agy account, active credential slot, token expiry, registry\n" +
+			"paths, keyring/file mirror state, and whether agy is currently running.",
 	},
 	{
 		Name:     "usage",
@@ -218,9 +218,10 @@ var commandSpecs = []CommandSpec{
 			"agy-auth import --purge",
 		},
 		Description: "Import agy credential JSON files (the same format as\n" +
-			"~/.gemini/antigravity-cli/antigravity-oauth-token). Invalid files are skipped\n" +
-			"and reported. --alias, --gcp, --project, and --region are only valid for a single\n" +
-			"file. Imported accounts do not become active unless --activate is passed.\n" +
+			"~/.gemini/antigravity-cli/antigravity-oauth-token or\n" +
+			"antigravity-oauth-token-unified). Invalid files are skipped and reported.\n" +
+			"--alias, --gcp, --project, and --region are only valid for a single file.\n" +
+			"Imported accounts do not become active unless --activate is passed.\n" +
 			"--purge rebuilds registry.json from stored account snapshots, preserving aliases\n" +
 			"and active/previous where possible.",
 		Options: []OptionSpec{
@@ -248,13 +249,14 @@ var commandSpecs = []CommandSpec{
 		Examples: []string{"agy-auth export --dir ./backup"},
 	},
 	{
-		Name:        "path",
-		Aliases:     []string{"paths"},
-		Group:       "Other",
-		Synopsis:    "path, paths",
-		Summary:     "Print storage paths",
-		Usage:       []string{"agy-auth path"},
-		Description: "Print the registry, credential file, and keyring locations.",
+		Name:     "path",
+		Aliases:  []string{"paths"},
+		Group:    "Other",
+		Synopsis: "path, paths",
+		Summary:  "Print storage paths",
+		Usage:    []string{"agy-auth path"},
+		Description: "Print the registry, active credential slot, token file, unified session\n" +
+			"flag, and keyring locations.",
 	},
 	{
 		Name:     "clean",

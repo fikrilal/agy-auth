@@ -130,8 +130,9 @@ func optionWidth(options []OptionSpec) int {
 }
 
 const helpFooter = `Antigravity CLI keeps its active credential in the OS keyring (service "gemini")
-with a file fallback at ~/.gemini/antigravity-cli/antigravity-oauth-token.
-Use agy-auth path to see the selected keyring account. agy-auth stores additional
-accounts in its own registry and writes the selected account back to agy.
-Restart agy after switching.
+with a file fallback at ~/.gemini/antigravity-cli/antigravity-oauth-token (or
+antigravity-oauth-token-unified for unified sessions). Use agy-auth path to see
+the active slot, token file, session flag, and keyring account. agy-auth stores
+additional accounts in its own registry and writes the selected account back to
+agy. Restart agy after switching.
 `
