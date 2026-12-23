@@ -25,6 +25,9 @@ func (c *Client) fetchNativeGroups(ctx context.Context, token *agy.TokenFile) (G
 	if token.Email() == "" {
 		return Groups{}, ErrMissingAuth
 	}
+	if ctx.Err() != nil {
+		return Groups{}, ErrTimeout
+	}
 	binary := strings.TrimSpace(os.Getenv("AGY_AUTH_AGY_PATH"))
 	if binary == "" {
 		binary = "agy"
@@ -50,7 +53,21 @@ func (c *Client) fetchNativeGroups(ctx context.Context, token *agy.TokenFile) (G
 	if err != nil {
 		return Groups{}, ErrInvalidResponse
 	}
-	if err := os.WriteFile(filepath.Join(cliDir, "antigravity-oauth-token"), raw, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(cliDir, agy.UnifiedTokenFileName), raw, 0o600); err != nil {
+		return Groups{}, ErrUnavailable
+	}
+	if err := os.WriteFile(filepath.Join(cliDir, agy.FileUnifiedSessionFileName), nil, 0o600); err != nil {
+		return Groups{}, ErrUnavailable
+	}
+	// Also stage the normal-mode unified session marker inside the ephemeral
+	// temp home so intermediate slotted agy builds that ignore
+	// AGY_CLI_FORCE_FILE_TOKEN_STORAGE still resolve the unified slot.
+	if err := os.WriteFile(filepath.Join(home, ".gemini", agy.UnifiedSessionFileName), nil, 0o600); err != nil {
+		return Groups{}, ErrUnavailable
+	}
+	// Keep the legacy file path populated as a fallback for older pre-slotted
+	// agy builds that ignore AGY_CLI_FORCE_FILE_TOKEN_STORAGE and -unified files.
+	if err := os.WriteFile(filepath.Join(cliDir, agy.LegacyTokenFileName), raw, 0o600); err != nil {
 		return Groups{}, ErrUnavailable
 	}
 	if err := agy.SyncSettings(filepath.Join(cliDir, "settings.json"), token.AuthMethod, token.ProjectID, token.Region); err != nil {
@@ -101,60 +118,7 @@ func runNativeUsageCommand(ctx context.Context, binary, home string, args ...str
 }
 
 func isolatedNativeEnv(base []string, home string) []string {
-	stripped := map[string]bool{
-		"HOME":                           true,
-		"USERPROFILE":                    true,
-		"HOMEDRIVE":                      true,
-		"HOMEPATH":                       true,
-		"APPDATA":                        true,
-		"LOCALAPPDATA":                   true,
-		"XDG_CONFIG_HOME":                true,
-		"XDG_CACHE_HOME":                 true,
-		"XDG_DATA_HOME":                  true,
-		"XDG_STATE_HOME":                 true,
-		"XDG_RUNTIME_DIR":                true,
-		"DBUS_SESSION_BUS_ADDRESS":       true,
-		"AGY_CLI_DISABLE_AUTO_UPDATE":    true,
-		"FORCE_COLOR":                    true,
-		"CLICOLOR_FORCE":                 true,
-		"NO_COLOR":                       true,
-		"ANTIGRAVITY_PROJECT_ID":         true,
-		"GEMINI_DEFAULT_PROJECT":         true,
-		"GOOGLE_CLOUD_PROJECT":           true,
-		"CLOUDSDK_CORE_PROJECT":          true,
-		"GEMINI_API_KEY":                 true,
-		"GOOGLE_APPLICATION_CREDENTIALS": true,
-		"AGY_AUTH_UNIFIED":               true,
-	}
-	env := make([]string, 0, len(base)+14)
-	for _, entry := range base {
-		key, _, ok := strings.Cut(entry, "=")
-		if ok && stripped[strings.ToUpper(key)] {
-			continue
-		}
-		env = append(env, entry)
-	}
-	// Point DBUS_SESSION_BUS_ADDRESS at a nonexistent socket inside the temp
-	// home instead of empty string: godbus falls back to /run/user/<uid>/bus
-	// (or dbus-launch) when the variable is empty.
-	env = append(env,
-		"HOME="+home,
-		"USERPROFILE="+home,
-		"APPDATA="+filepath.Join(home, "AppData", "Roaming"),
-		"LOCALAPPDATA="+filepath.Join(home, "AppData", "Local"),
-		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
-		"XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
-		"XDG_DATA_HOME="+filepath.Join(home, ".local", "share"),
-		"XDG_STATE_HOME="+filepath.Join(home, ".local", "state"),
-		"XDG_RUNTIME_DIR=",
-		"DBUS_SESSION_BUS_ADDRESS=unix:path="+filepath.Join(home, "disabled-dbus"),
-		"AGY_CLI_DISABLE_AUTO_UPDATE=1",
-		"NO_COLOR=1",
-	)
-	if vol := filepath.VolumeName(home); vol != "" {
-		env = append(env, "HOMEDRIVE="+vol, "HOMEPATH="+strings.TrimPrefix(home, vol))
-	}
-	return env
+	return agy.IsolatedAgyEnv(base, home, true)
 }
 
 type nativeOutput struct {

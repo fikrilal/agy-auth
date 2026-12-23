@@ -96,15 +96,24 @@ set -eu
 printf '%s\n' "$HOME" >> "$TEST_NATIVE_HOMES"
 test "$(pwd -P)" = "$(cd "$HOME" && pwd -P)"
 test "$AGY_CLI_DISABLE_AUTO_UPDATE" = 1
+test "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = 1
 test "$NO_COLOR" = 1
 test "$DBUS_SESSION_BUS_ADDRESS" = "unix:path=$HOME/disabled-dbus"
 test -z "${XDG_RUNTIME_DIR:-}"
 test -z "${FORCE_COLOR:-}"
 test -z "${ANTIGRAVITY_PROJECT_ID:-}"
 test -z "${AGY_AUTH_UNIFIED:-}"
-credential="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
-test -f "$credential"
-grep -q 'preserve_this' "$credential"
+test -z "${AGY_UNIFIED_LOGIN:-}"
+unified_cred="$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified"
+unified_flag="$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified-session"
+primary_flag="$HOME/.gemini/antigravity-unified-session"
+legacy_cred="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+test -f "$unified_cred"
+test -f "$unified_flag"
+test -f "$primary_flag"
+test -f "$legacy_cred"
+grep -q 'preserve_this' "$unified_cred"
+grep -q 'preserve_this' "$legacy_cred"
 if [ "$1" = login ]; then
   printf 'Signed in as %s (Google OAuth).\n' "$TEST_NATIVE_EMAIL"
   exit 0
@@ -124,6 +133,8 @@ printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{
 	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("ANTIGRAVITY_PROJECT_ID", "leaked-project")
 	t.Setenv("AGY_AUTH_UNIFIED", "1")
+	t.Setenv("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "0")
+	t.Setenv("AGY_UNIFIED_LOGIN", "0")
 	token, err := agy.ParseTokenFile([]byte(`{"unified":true,"id_token_email":"example@example.com","token":{"refresh_token":"fixture"},"tier_display_name":"Google AI Pro","preserve_this":true}`))
 	if err != nil {
 		t.Fatal(err)
@@ -142,6 +153,11 @@ printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{
 	if groups, err := client.FetchGroups(ctx, token); !errors.Is(err, ErrAuth) || !groups.UpdatedAt.IsZero() {
 		t.Fatalf("wrong identity groups = %+v, error = %v", groups, err)
 	}
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := client.FetchGroups(canceledCtx, token); !errors.Is(err, ErrTimeout) {
+		t.Fatalf("canceled context error = %v, want ErrTimeout", err)
+	}
 	verifyNativeCleanup(t, homeLog)
 }
 
@@ -159,6 +175,22 @@ func TestIsolatedNativeEnv(t *testing.T) {
 		"GEMINI_API_KEY=secret-placeholder",
 		"GOOGLE_APPLICATION_CREDENTIALS=/real/creds.json",
 		"AGY_AUTH_UNIFIED=1",
+		"AGY_CLI_FORCE_FILE_TOKEN_STORAGE=0",
+		"AGY_UNIFIED_LOGIN=0",
+		"AGY_ADC_AUTH=1",
+		"ANTIGRAVITY_GEMINI_DIR=/real/gemini",
+		"GEMINI_HOME=/real/gemini-home",
+		"ANTIGRAVITY_APP_DATA_DIR=/real/appdata",
+		"ANTIGRAVITY_CONFIG_REL_DIR=.custom",
+		"ANTIGRAVITY_CREDENTIAL_SCOPE=corp",
+		"AGY_LLM_GATEWAY_URL=https://gateway.invalid",
+		"AGY_LLM_GATEWAY_API_KEY=placeholder",
+		"GOOGLE_CLOUD_LOCATION=us-central1",
+		"GOOGLE_CLOUD_REGION=us",
+		"GOOGLE_CLOUD_QUOTA_PROJECT=leaked-quota",
+		"CLOUDSDK_CONFIG=/real/gcloud",
+		"CLOUDSDK_CORE_ACCOUNT=host@example.com",
+		"CLOUDSDK_ACTIVE_CONFIG_NAME=corp",
 		"CUSTOM_KEEP=ok",
 	}
 	env := isolatedNativeEnv(base, home)
@@ -179,10 +211,18 @@ func TestIsolatedNativeEnv(t *testing.T) {
 	if wantDBus := "unix:path=" + filepath.Join(home, "disabled-dbus"); got["DBUS_SESSION_BUS_ADDRESS"] != wantDBus {
 		t.Fatalf("DBUS_SESSION_BUS_ADDRESS = %q, want %q", got["DBUS_SESSION_BUS_ADDRESS"], wantDBus)
 	}
-	if got["NO_COLOR"] != "1" || got["AGY_CLI_DISABLE_AUTO_UPDATE"] != "1" || got["XDG_RUNTIME_DIR"] != "" {
-		t.Fatalf("unexpected control env: NO_COLOR=%q AUTO=%q RUNTIME=%q", got["NO_COLOR"], got["AGY_CLI_DISABLE_AUTO_UPDATE"], got["XDG_RUNTIME_DIR"])
+	if got["NO_COLOR"] != "1" || got["AGY_CLI_DISABLE_AUTO_UPDATE"] != "1" || got[agy.EnvForceFileTokenStorage] != "1" || got["XDG_RUNTIME_DIR"] != "" {
+		t.Fatalf("unexpected control env: NO_COLOR=%q AUTO=%q FORCE_FILE=%q RUNTIME=%q", got["NO_COLOR"], got["AGY_CLI_DISABLE_AUTO_UPDATE"], got[agy.EnvForceFileTokenStorage], got["XDG_RUNTIME_DIR"])
 	}
-	for _, stripped := range []string{"FORCE_COLOR", "CLICOLOR_FORCE", "ANTIGRAVITY_PROJECT_ID", "GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "AGY_AUTH_UNIFIED"} {
+	for _, stripped := range []string{
+		"FORCE_COLOR", "CLICOLOR_FORCE", "ANTIGRAVITY_PROJECT_ID", "GEMINI_API_KEY",
+		"GOOGLE_APPLICATION_CREDENTIALS", "AGY_AUTH_UNIFIED", "AGY_UNIFIED_LOGIN",
+		"AGY_ADC_AUTH", "ANTIGRAVITY_GEMINI_DIR", "GEMINI_HOME", "ANTIGRAVITY_APP_DATA_DIR",
+		"ANTIGRAVITY_CONFIG_REL_DIR", "ANTIGRAVITY_CREDENTIAL_SCOPE",
+		"AGY_LLM_GATEWAY_URL", "AGY_LLM_GATEWAY_API_KEY",
+		"GOOGLE_CLOUD_LOCATION", "GOOGLE_CLOUD_REGION", "GOOGLE_CLOUD_QUOTA_PROJECT",
+		"CLOUDSDK_CONFIG", "CLOUDSDK_CORE_ACCOUNT", "CLOUDSDK_ACTIVE_CONFIG_NAME",
+	} {
 		if _, exists := got[stripped]; exists {
 			t.Errorf("expected %s to be stripped", stripped)
 		}
