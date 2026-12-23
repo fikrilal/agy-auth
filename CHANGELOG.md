@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-23
+
+### Fixed
+
+- Refactored credential storage to match `agy 1.6+` cross-platform two-slot storage (`slottedTokenStorage`) across Windows, macOS, and Linux: selects between legacy (`gemini`/`antigravity`, `antigravity-oauth-token`) and unified (`gemini`/`antigravity-unified`, `antigravity-oauth-token-unified`) slots statelessly via `agy`'s unified session marker (`~/.gemini/antigravity-unified-session` in normal mode, or `~/.gemini/antigravity-cli/antigravity-oauth-token-unified-session` when `agy` bypasses the OS keyring), fixing stuck switches on Windows and Linux (#13).
+- `AGY_AUTH_UNIFIED=1|0` now overrides both the OS keyring account and the fallback token file path (`antigravity-oauth-token-unified` vs `antigravity-oauth-token`), fixing file-mirror targeting (#7).
+- Supported mixed legacy/unified switches (including within a single `switch --live` session) with active + target slot backups, pointer-last session marker updates, rollback on marker failure, stale unified cleanup on legacy switches, and `remove --logout` cleanup that preserves markers if legacy deletion fails.
+- Isolated `agy` helper subprocesses (`usage` native quota lookups and `login --via-agy`) from the host OS keyring and ambient auth/project/directory environment variables via `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, disabled D-Bus socket, and slotted credential staging/reading.
+- Updated `status` (single-pass keyring read) and `path` to report the active credential slot and unified session flag in text and JSON (`slot`, `session_flag`), surfaced partial write warnings in `import --activate` and `add --gcp`, and auto-synced `unified` transitions in `list`.
+
 ## [0.5.5] - 2026-12-23
 
 ### Changed
